@@ -84,9 +84,12 @@ exit /b 0
 echo  ----------------------------------------------------------------------
 echo  TEST MODE: Claude is checking the program on this PC. Leave this window
 echo  open. It only re-runs Hearth's own self-test when asked, and stops as
-echo  soon as you close the window.
+echo  soon as you close the window. After 20 minutes with nothing asked of it,
+echo  it finishes by itself and starts Hearth.
 echo  ----------------------------------------------------------------------
+set /a IDLE=0
 :loop
+if %IDLE% GEQ 600 del "selftest_output\keep_testing.txt" >nul 2>nul
 if not exist "selftest_output\keep_testing.txt" (
   echo  Testing finished. Starting Hearth...
   start "" ".venv\Scripts\pythonw.exe" -m hearth
@@ -96,10 +99,12 @@ if not exist "selftest_output\keep_testing.txt" (
 if exist "selftest_output\run_request.txt" (
   del "selftest_output\run_request.txt" >nul 2>nul
   del "selftest_output\run_done.txt" >nul 2>nul
+  set /a IDLE=0
   echo  [%time%] running self-test...
   ".venv\Scripts\python.exe" -m hearth --selftest > "selftest_output\console.txt" 2>&1
   echo done> "selftest_output\run_done.txt"
   echo  [%time%] finished.
 )
 timeout /t 2 /nobreak >nul
+set /a IDLE+=1
 goto loop
