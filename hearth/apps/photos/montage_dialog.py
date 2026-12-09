@@ -4,7 +4,8 @@ from __future__ import annotations
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, List, Optional, Sequence, Tuple
+from collections import OrderedDict
+from typing import List, Optional, Sequence, Tuple
 
 from PIL import Image
 from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
@@ -59,6 +60,7 @@ class SaveThread(QThread):
     """Draws each page at full print resolution and saves it."""
 
     progress = Signal(int, int, str)
+    detail = Signal(str)
     finished_ok = Signal(list)
     failed = Signal(str)
 
@@ -71,7 +73,10 @@ class SaveThread(QThread):
         try:
             for i, (mont, spec) in enumerate(self.jobs, 1):
                 self.progress.emit(i - 1, len(self.jobs), mont.title or mont.label)
-                page = M.render(mont.chosen, spec)
+                name = mont.title or mont.label
+                page = M.render(mont.chosen, spec, progress=lambda d, t, n=name, k=i: (
+                    self.detail.emit(f"Making {n} at full print resolution: photo {d} of {t} "
+                                     f"(page {k} of {len(self.jobs)})") if d % 10 == 0 or d == t else None))
                 path = os.path.join(self.folder, f"{mont.label}.jpg")
                 M.save(page, path)
                 saved.append(path)
@@ -92,7 +97,12 @@ class MontageDialog(QDialog):
         self.cache_dir = cache_dir
         self.settings = settings
         self.montages: List[M.Montage] = []
-        self._icons: Dict[tuple, QPixmap] = {}
+        self._thumb_cache: "OrderedDict[tuple, Image.Image]" = OrderedDict()
+        self._thumb_bytes = 0
+        self._icon_queue: List[int] = []
+        self._icon_timer = QTimer(self)
+        self._icon_timer.setInterval(0)
+        self._icon_timer.timeout.connect(self._next_icon)
         self.analyser: Optional[AnalyseThread] = None
         self.saver: Optional[SaveThread] = None
         opts = settings.get("montage", {}) or {}
@@ -122,12 +132,15 @@ class MontageDialog(QDialog):
             n = sum(1 for m in self.pool if m.taken.year == y)
             self.year.addItem(f"{y}  ({n:,} photos)", y)
         self.per_page = QSpinBox()
-        self.per_page.setRange(1, 40)
+        self.per_page.setRange(1, 500)
         self.per_page.setValue(int(opts.get("per_page", 9)))
         self.per_page.setToolTip("The most photos on each month's page. A month with fewer\n"
-                                 "good photos uses fewer, so they come out bigger.")
+                                 "good photos uses fewer, so they come out bigger.\n"
+                                 "100 or more makes a mosaic of tiny photos.")
         self.per_cover = QSpinBox()
-        self.per_cover.setRange(1, 60)
+        self.per_cover.setRange(1, 1000)
+        self.per_cover.setToolTip("The most photos on the cover (or the single page).\n"
+                                  "Hundreds make a mosaic of the whole year.")
         self.per_cover.setValue(int(opts.get("per_cover", 20)))
         f1.addRow("Make", self.mode)
         f1.addRow("Year", self.year)
@@ -146,7 +159,9 @@ class MontageDialog(QDialog):
         self.style.setCurrentIndex(max(0, self.style.findData(opts.get("style", "justified"))))
         self.gap = QDoubleSpinBox()
         self.gap.setRange(0, 15)
+        self.gap.setDecimals(1)
         self.gap.setSingleStep(0.5)
+        self.gap.setToolTip("Around 0.5 mm suits mosaics of 100+ tiny photos.")
         self.gap.setSuffix(" mm")
         self.gap.setValue(float(opts.get("gap", 2.0)))
         self.margin = QDoubleSpinBox()
@@ -333,12 +348,40 @@ class MontageDialog(QDialog):
         self.montages = plans
         self._fill_pages()
 
-    def _render_preview(self, mont: M.Montage, scale: float) -> Image.Image:
-        def loader(target, path, _cache=self.cache_dir, _metas={m.path: m for m in mont.chosen}):
-            m = _metas[path]
-            im, _ = imaging.get_thumb(_cache, m.path, m.size, m.mtime)
+    def _preview_image(self, m: PhotoMeta, target: Tuple[int, int]) -> Image.Image:
+        """A small copy of a photo for previews: from the thumbnail cache, kept in memory.
+
+        Previews never open the original photos, which is what keeps them quick even
+        with hundreds of photos on a page; only Save does that.
+        """
+        bucket = 120 if max(target) <= 100 else (240 if max(target) <= 200 else 400)
+        key = (m.path, bucket)
+        im = self._thumb_cache.get(key)
+        if im is not None:
+            self._thumb_cache.move_to_end(key)
             return im
-        return M.render(mont.chosen, self.spec(mont, scale), loader=loader)
+        cached = imaging.find_cached(self.cache_dir, m.path, m.size, m.mtime)
+        if cached is not None:
+            im = Image.open(cached)
+            im.draft("RGB", (bucket, bucket))              # decode JPEG at reduced size
+            im = im.convert("RGB")
+        else:
+            im, _ = imaging.get_thumb(self.cache_dir, m.path, m.size, m.mtime)
+        if max(im.size) > bucket:
+            im.thumbnail((bucket, bucket), Image.Resampling.BILINEAR)
+        self._thumb_cache[key] = im
+        self._thumb_bytes += im.width * im.height * 3
+        while self._thumb_bytes > 250_000_000 and len(self._thumb_cache) > 1:
+            _k, old = self._thumb_cache.popitem(last=False)
+            self._thumb_bytes -= old.width * old.height * 3
+        return im
+
+    def _render_preview(self, mont: M.Montage, scale: float) -> Image.Image:
+        metas = {m.path: m for m in mont.chosen}
+
+        def loader(target, path):
+            return self._preview_image(metas[path], target)
+        return M.render(mont.chosen, self.spec(mont, scale), loader=loader, workers=1)
 
     def _fill_pages(self) -> None:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -351,14 +394,13 @@ class MontageDialog(QDialog):
                 n = len(mont.chosen)
                 empty += n == 0
                 label = mont.title or "Montage"
-                item = QListWidgetItem(f"{label}\n{n} photo{'s' if n != 1 else ''}")
-                if n:
-                    pix = QPixmap.fromImage(pil_to_qimage(self._render_preview(mont, ICON_SCALE)))
-                    item.setIcon(QIcon(pix))
-                self.pages.addItem(item)
+                self.pages.addItem(QListWidgetItem(f"{label}\n{n} photo{'s' if n != 1 else ''}"))
             self.pages.blockSignals(False)
             self.pages.setCurrentRow(min(row, self.pages.count() - 1))
-            self._show_selected()
+            self._show_selected()                          # the page you're looking at first
+            # then the little page pictures, one at a time so the window stays responsive
+            self._icon_queue = [i for i, m in enumerate(self.montages) if m.chosen]
+            self._icon_timer.start()
             total = sum(len(m.chosen) for m in self.montages)
             what = f"{len(self.montages)} page{'s' if len(self.montages) != 1 else ''}"
             text = f"{what}, {total} photos in all."
@@ -371,6 +413,18 @@ class MontageDialog(QDialog):
             self.save_btn.setEnabled(n_save > 0)
         finally:
             QApplication.restoreOverrideCursor()
+
+    def _next_icon(self) -> None:
+        if not self._icon_queue:
+            self._icon_timer.stop()
+            return
+        i = self._icon_queue.pop(0)
+        if i < len(self.montages) and i < self.pages.count():
+            pix = QPixmap.fromImage(pil_to_qimage(self._render_preview(self.montages[i], ICON_SCALE)))
+            self.pages.item(i).setIcon(QIcon(pix))
+
+    def icons_done(self) -> bool:
+        return not self._icon_queue
 
     def _show_selected(self) -> None:
         row = self.pages.currentRow()
@@ -429,6 +483,7 @@ class MontageDialog(QDialog):
         self.bar.setRange(0, len(jobs))
         self.saver = SaveThread(jobs, folder, self)
         self.saver.progress.connect(self._save_progress)
+        self.saver.detail.connect(self.status.setText)
         self.saver.finished_ok.connect(lambda paths, f=folder: self._saved(paths, f))
         self.saver.failed.connect(self._save_failed)
         self.saver.start()

@@ -16,6 +16,7 @@ import os
 import random
 import re
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -145,18 +146,26 @@ def choose(pool: Sequence[PhotoMeta], count: int, seed: int = 0, prefer_keep: bo
     days = sorted(by_day)
 
     chosen: List[PhotoMeta] = []
+    chosen_hashes: List[int] = []
+    as_int = {m.path: int(m.dhash, 16) for m in photos if m.dhash}
 
     def clash(m: PhotoMeta) -> bool:
-        if not avoid_similar or not m.dhash:
+        h = as_int.get(m.path)
+        if not avoid_similar or h is None:
             return False
-        return any(c.dhash and hamming(c.dhash, m.dhash) <= LOOKALIKE for c in chosen)
+        return any(bin(h ^ c).count("1") <= LOOKALIKE for c in chosen_hashes)
+
+    def add(m: PhotoMeta) -> None:
+        chosen.append(m)
+        if m.path in as_int:
+            chosen_hashes.append(as_int[m.path])
 
     def take_from(day) -> bool:
         lst = by_day[day]
         while lst:
             m = lst.pop(0)
             if not clash(m):
-                chosen.append(m)
+                add(m)
                 return True
         return False
 
@@ -166,7 +175,7 @@ def choose(pool: Sequence[PhotoMeta], count: int, seed: int = 0, prefer_keep: bo
             if len(chosen) >= count:
                 break
             if not clash(m):
-                chosen.append(m)
+                add(m)
                 by_day[m.taken.date()].remove(m)
 
     # first pass: days spread evenly across the period, so one busy day doesn't win
@@ -262,6 +271,10 @@ def layout(metas: Sequence[PhotoMeta], width: int, height: int, gap: int,
     if n <= 6:
         orders += [list(o) for o in itertools.permutations(range(n)) if list(o) != orders[0]]
     best = None
+    if n > 30:                                        # big mosaics: fast row-filling instead
+        parts, heights = _greedy_rows(aspects, width, height, gap)
+        best = (0.0, parts, heights)
+        orders = []
     for k, order in enumerate(orders):
         a = [aspects[i] for i in order]
         for rows in range(1, min(n, 10) + 1):
@@ -301,6 +314,55 @@ def layout(metas: Sequence[PhotoMeta], width: int, height: int, gap: int,
     return cells
 
 
+def _rows_for(aspects: Sequence[float], width: int, gap: int, target: float) -> List[List[int]]:
+    """Fill rows left to right until each is about `target` pixels tall at full width."""
+    parts: List[List[int]] = []
+    row: List[int] = []
+    s = 0.0
+    for i, a in enumerate(aspects):
+        row.append(i)
+        s += a
+        if s * target + gap * (len(row) - 1) >= width:
+            # close the row here, or before this photo if that is nearer the target height
+            without = s - a
+            if len(row) > 1 and abs((width - gap * (len(row) - 2)) / without - target) < \
+                    abs((width - gap * (len(row) - 1)) / s - target):
+                row.pop()
+                parts.append(row)
+                row, s = [i], a
+            else:
+                parts.append(row)
+                row, s = [], 0.0
+    if row:
+        if parts and s * target < 0.5 * width:        # a short last row joins the one before
+            parts[-1].extend(row)
+        else:
+            parts.append(row)
+    return parts
+
+
+def _greedy_rows(aspects: Sequence[float], width: int, height: int, gap: int):
+    """Pick the row height whose rows add up closest to the page height."""
+    def total(parts):
+        hs = [(width - gap * (len(p) - 1)) / sum(aspects[i] for i in p) for p in parts]
+        return sum(hs) + gap * (len(parts) - 1), hs
+
+    lo, hi = height / len(aspects), float(height)
+    best = None
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        parts = _rows_for(aspects, width, gap, mid)
+        t, hs = total(parts)
+        fit = abs(math.log(t / height))
+        if best is None or fit < best[0]:
+            best = (fit, parts, hs)
+        if t > height:
+            hi = mid                                  # too tall overall: lower rows, more per row
+        else:
+            lo = mid
+    return best[1], best[2]
+
+
 def _snap_rows(cells: List[Cell], parts: List[List[int]], width: int, x_scale: float) -> None:
     if x_scale < 1:
         return
@@ -316,10 +378,14 @@ def _grid(n: int, aspects: Sequence[float], width: int, height: int, gap: int) -
         rows = math.ceil(n / cols)
         cw = (width - gap * (cols - 1)) / cols
         ch = (height - gap * (rows - 1)) / rows
+        if cw < 2 or ch < 2:
+            continue                                  # gaps alone would fill the page
         empty = rows * cols - n
         score = abs(math.log((cw / ch) / target)) + 0.35 * empty
         if best is None or score < best[0]:
             best = (score, cols, rows, cw, ch)
+    if best is None:                                  # absurdly many photos: no gaps then
+        return _grid(n, aspects, width, height, 0) if gap else [Cell(0, 0, 1, 1)] * n
     _s, cols, rows, cw, ch = best
     cells: List[Cell] = []
     for i in range(n):
@@ -381,7 +447,8 @@ def full_loader(target: Tuple[int, int], path: str) -> Image.Image:
 
 def render(chosen: Sequence[PhotoMeta], spec: MontageSpec,
            loader: Callable[[Tuple[int, int], str], Image.Image] = full_loader,
-           progress: Optional[Callable[[int, int], None]] = None) -> Image.Image:
+           progress: Optional[Callable[[int, int], None]] = None,
+           workers: int = 6) -> Image.Image:
     pw, ph = page_pixels(spec.page)
     s = spec.scale
     W, H = max(1, int(pw * s)), max(1, int(ph * s))
@@ -400,16 +467,26 @@ def render(chosen: Sequence[PhotoMeta], spec: MontageSpec,
         top = margin + band
     area_w, area_h = W - 2 * margin, H - top - margin
     cells = layout(chosen, area_w, area_h, gap, spec.style)
-    for k, (m, c) in enumerate(zip(chosen, cells)):
+
+    def load(i: int) -> Optional[Image.Image]:
+        c = cells[i]
         try:
-            im = loader((c.w, c.h), m.path)
-            im = ImageOps.fit(im, (c.w, c.h), Image.Resampling.LANCZOS, centering=(0.5, 0.42))
-            page.paste(im, (margin + c.x, top + c.y))
+            im = loader((c.w, c.h), chosen[i].path)
+            return ImageOps.fit(im, (c.w, c.h), Image.Resampling.LANCZOS, centering=(0.5, 0.42))
         except Exception:
-            ImageDraw.Draw(page).rectangle([margin + c.x, top + c.y, margin + c.x + c.w,
-                                            top + c.y + c.h], fill=(128, 128, 128))
-        if progress:
-            progress(k + 1, len(chosen))
+            return None
+
+    # Photos are opened several at a time (decoding JPEGs runs in parallel), placed in order.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for k, im in enumerate(pool.map(load, range(len(cells)))):
+            c = cells[k]
+            if im is not None:
+                page.paste(im, (margin + c.x, top + c.y))
+            else:
+                ImageDraw.Draw(page).rectangle([margin + c.x, top + c.y, margin + c.x + c.w,
+                                                top + c.y + c.h], fill=(128, 128, 128))
+            if progress:
+                progress(k + 1, len(cells))
     return page
 
 

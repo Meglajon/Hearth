@@ -807,6 +807,18 @@ def _montage_checks(photos, labels, work, check, pump, wait_for, shot) -> None:
     check("montages saved at print resolution", ok and len(files) == expect
           and size == M.page_pixels("A4 landscape") and dpi and round(dpi[0]) == 300,
           f"{len(files)} files, {size}, {dpi}")
+    # a mosaic of tiny photos: quick preview from thumbnails, full quality only on saving
+    dlg.mode.setCurrentIndex(dlg.mode.findData("shown"))
+    dlg.per_cover.setValue(200)
+    dlg.gap.setValue(0.5)
+    t0 = time.perf_counter()
+    dlg.rebuild()
+    wait_for(dlg.icons_done, 30)
+    took = time.perf_counter() - t0
+    mosaic = dlg.montages[0]
+    check("mosaic of every photo previews quickly", len(mosaic.chosen) >= 50 and took < 10,
+          f"{len(mosaic.chosen)} photos in {took:.1f}s")
+    shot(dlg, "9b_mosaic.png")
     dlg.reject()
     pump(0.3)
 

@@ -77,12 +77,12 @@ def _check_cells(cells, width, height):
 
 
 @pytest.mark.parametrize("style", ["justified", "grid"])
-@pytest.mark.parametrize("n", [1, 2, 3, 5, 8, 12, 20, 30])
+@pytest.mark.parametrize("n", [1, 2, 3, 5, 8, 12, 20, 30, 31, 60, 150, 400])
 def test_layout_fills_page_without_overlap(style, n):
     shapes = [(4032, 3024), (3024, 4032), (4000, 2250), (3000, 3000)]
     ms = [meta(f"p{i}.jpg", datetime(2026, 1, 1) + timedelta(hours=i), *shapes[i % 4]) for i in range(n)]
     W, H = 3390, 2362
-    cells = M.layout(ms, W, H, 24, style)
+    cells = M.layout(ms, W, H, 24 if n <= 100 else 6, style)      # mosaics use fine gaps
     assert len(cells) == n
     _check_cells(cells, W, H)
     covered = sum(c.w * c.h for c in cells) / (W * H)
@@ -142,3 +142,22 @@ def test_new_filters():
     assert apply(allm, FilterSpec(shape="square")) == [sq]
     assert apply(allm, FilterSpec(min_pixels=5_000_000)) == [land, port]
     assert apply(allm, FilterSpec(min_sharp=20)) == [port, sq, tiny]
+
+
+def test_big_mosaic_is_fast_and_full():
+    import random
+    import time
+    rnd = random.Random(3)
+    shapes = [(4032, 3024), (2268, 4032), (4000, 2250), (3000, 3000)]
+    ms = []
+    for i in range(500):
+        w, h = shapes[rnd.randrange(4)]
+        ms.append(meta(f"p{i}.jpg", datetime(2026, 1, 1) + timedelta(hours=i), w, h,
+                       dhash=hexhash(i)))
+    t = time.perf_counter()
+    cells = M.layout(ms, 3390, 2362, 6)
+    assert time.perf_counter() - t < 0.5
+    assert sum(c.w * c.h for c in cells) / (3390 * 2362) > 0.88
+    t = time.perf_counter()
+    chosen = M.choose(ms, 300, seed=1)
+    assert len(chosen) == 300 and time.perf_counter() - t < 3

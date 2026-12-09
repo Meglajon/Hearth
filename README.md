@@ -73,6 +73,9 @@ in the browser, or from the photos you've selected. Filter first: for example
   using photos taken in that month. Or 12 month pages only, one page for a whole
   year, or one page from whatever you've chosen.
 * Set the most photos per page; a month with fewer good photos uses fewer, bigger ones.
+  Go up to hundreds for a mosaic of tiny photos (a spacing of about 0.5 mm suits).
+* Previews are drawn quickly from the saved thumbnails; **Save** then reads every
+  original photo so the printed pages are full quality.
 * Photos are spread across different days, copies and look-alike shots are left out,
   and photos you've marked Keep (K) are used first. **Shuffle** picks again.
 * Pages: A4 or A3, landscape or portrait, or 30 cm square; layout in rows of whole
