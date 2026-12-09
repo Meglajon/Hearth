@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 from pathlib import Path
 from typing import Optional, Tuple
 
-from PIL import Image, ImageFilter, ImageOps, ImageStat
+from PIL import ExifTags, Image, ImageFilter, ImageOps, ImageStat
 
 from . import meta as _meta  # noqa: F401  (registers HEIC support if available)
 
@@ -47,6 +48,54 @@ def legacy_cache_path(cache_dir: Path, path: str, size: int, mtime: float) -> Pa
     return Path(cache_dir) / key[:2] / (key + ".jpg")
 
 
+_ORIENT_OPS = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
+               4: Image.Transpose.FLIP_TOP_BOTTOM, 5: Image.Transpose.TRANSPOSE,
+               6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+               8: Image.Transpose.ROTATE_90}
+PREVIEW_MIN_EDGE = 300          # built-in previews smaller than this aren't sharp enough
+
+
+def embedded_preview(path: str, min_edge: int = PREVIEW_MIN_EDGE) -> Optional[Image.Image]:
+    """The small preview most phones and cameras store inside a JPEG, the right way up.
+
+    Reading it touches only the first few kilobytes of the file instead of all of it,
+    which is what makes browsing a big library on a USB hard drive quick. Returns None
+    when there isn't one, it's too small, or its shape doesn't match the photo (some
+    edited files keep a stale preview).
+    """
+    if os.path.splitext(path)[1].lower() not in (".jpg", ".jpeg"):
+        return None
+    try:
+        with Image.open(path) as im:
+            raw = im.info.get("exif") or b""
+            if not raw.startswith(b"Exif\x00\x00"):
+                return None
+            exif = im.getexif()
+            try:
+                ifd1 = exif.get_ifd(ExifTags.IFD.IFD1)
+            except Exception:
+                return None
+            offset, length = ifd1.get(0x0201), ifd1.get(0x0202)
+            if not offset or not length or 6 + offset + length > len(raw):
+                return None
+            preview = Image.open(io.BytesIO(raw[6 + offset:6 + offset + length]))
+            preview.load()
+            if max(preview.size) < min_edge:
+                return None
+            main_ratio = im.width / im.height
+            if abs(preview.width / preview.height - main_ratio) > 0.02 * main_ratio:
+                return None                      # letterboxed or stale: don't trust it
+            orientation = exif.get(0x0112, 1)
+        preview = preview.convert("RGB")
+        if orientation in _ORIENT_OPS:
+            preview = preview.transpose(_ORIENT_OPS[orientation])
+        if max(preview.size) > THUMB_SIZE:
+            preview.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.Resampling.LANCZOS)
+        return preview
+    except Exception:
+        return None
+
+
 def thumb_cache_path(cache_dir: Path, path: str, size: int, mtime: float) -> Path:
     """Where a thumbnail is kept: by file name and size, not location.
 
@@ -82,7 +131,7 @@ def get_thumb(cache_dir: Path, path: str, size: int, mtime: float
             except OSError:
                 pass
     cp = thumb_cache_path(cache_dir, path, size, mtime)
-    im = load_scaled(path, THUMB_SIZE)
+    im = embedded_preview(path) or load_scaled(path, THUMB_SIZE)
     try:
         cp.parent.mkdir(parents=True, exist_ok=True)
         tmp = cp.with_suffix(f".{os.getpid()}.tmp")

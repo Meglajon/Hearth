@@ -65,8 +65,10 @@ original goes to the Recycle Bin first, so it can always be restored.
 
 ### Large folders and backup drives
 
-The first time a folder is opened, every photo is read once and a thumbnail is made;
-that can take a while on a USB drive. Both are kept, so the next time only new or
+The first time a folder is opened, every photo is read once and a thumbnail is made.
+Most phone photos carry a small preview inside the file, and Hearth uses that rather
+than reading the whole photo, so even a USB hard drive fills in quickly; photos
+without one take longer. Both are kept, so the next time only new or
 changed files are read. A photo that has already been seen somewhere else (the same
 file name and size, e.g. your Desktop photos copied onto a backup) is recognised and
 not read again, and shares its thumbnail. You can keep browsing while it works: the

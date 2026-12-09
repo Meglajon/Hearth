@@ -103,6 +103,9 @@ class StraightenDialog(QDialog):
         note = QLabel("Straightening crops the edges slightly (the bright frame shows what is kept) "
                       "and saves the photo again at high quality, keeping its date, camera and "
                       "location. The original goes to the Recycle Bin, so it can be restored.")
+        if ".MP." in name.upper() or name.upper().endswith(".MP.JPG"):
+            note.setText(note.text() + " This is a motion photo: the saved photo keeps the still "
+                         "picture only; the moving clip stays with the original.")
         note.setWordWrap(True)
         note.setObjectName("muted")
         col.addWidget(note)

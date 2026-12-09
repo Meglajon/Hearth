@@ -582,6 +582,18 @@ def _bench(folder: str, lines: list) -> None:
     analysed = sum(1 for m in images if m.dhash)
     lines.append(f"analysed for blur/look-alikes: {analysed}")
 
+    sample = [m for m in images if m.path.lower().endswith((".jpg", ".jpeg"))][:40]
+    if sample:
+        from .apps.photos.imaging import embedded_preview, load_scaled
+        t4 = time.perf_counter()
+        quick = sum(1 for m in sample if embedded_preview(m.path) is not None)
+        t5 = time.perf_counter()
+        for m in sample:
+            load_scaled(m.path, 400)
+        t6 = time.perf_counter()
+        lines.append(f"built-in previews: {quick} of {len(sample)} photos have a usable one; "
+                     f"{(t5 - t4) / len(sample) * 1000:.0f} ms each vs {(t6 - t5) / len(sample) * 1000:.0f} ms "
+                     "reading the whole photo")
     lines.append(f"repaint grid: {timed(lambda: None):.0f} ms")
     for size in (90, 260, 170):
         fast = timed(lambda: photos.zoom.setValue(size))
