@@ -362,10 +362,28 @@ class FilterPanel(QScrollArea):
         wt.addRow("Type", self.kind)
         wt.addRow("Marked", self.mark)
         wt.addRow("Book", self.book)
+        self.shape = QComboBox()
+        self.shape.addItems(["Any", "Landscape", "Portrait", "Square-ish"])
+        wt.addRow("Shape", self.shape)
+        self.min_mp = QComboBox()
+        self.min_mp.addItems(["Any size", "At least 2 MP", "At least 5 MP", "At least 8 MP"])
+        self.min_mp.setToolTip("Leave out small pictures (screenshots, WhatsApp, web images)\n"
+                               "that won't print well. 2 MP is fine for a 6x4 print.")
+        wt.addRow("Quality", self.min_mp)
         self.blurry = QCheckBox("Possibly blurry (softest 10%)")
         self.blurry.setToolTip("The least sharp tenth of the photos analysed so far.\n"
                                "A rough guide: night shots and plain subjects also score low.")
         wt.addRow(self.blurry)
+        self.hide_blurry = QCheckBox("Hide possibly blurry (softest 10%)")
+        wt.addRow(self.hide_blurry)
+        self.hide_copies = QCheckBox("Hide copies - show one of each")
+        self.hide_copies.setToolTip("Edited versions (~2), '(1)' and '- Copy' files, and identical\n"
+                                    "pictures saved under other names: only the best one is shown.")
+        wt.addRow(self.hide_copies)
+        self.hide_similar = QCheckBox("Hide look-alikes - best of each burst")
+        self.hide_similar.setToolTip("Several near-identical shots taken moments apart:\n"
+                                     "only the best (Keep-marked, then sharpest) is shown.")
+        wt.addRow(self.hide_similar)
         col.addWidget(what)
 
         cam = QGroupBox("Camera / phone")
@@ -385,6 +403,8 @@ class FilterPanel(QScrollArea):
         self.use_time.toggled.connect(self._enable_inputs)
         for sig in (self.use_dates.toggled, self.use_time.toggled, self.skip_bank.toggled,
                     self.skip_off.toggled, self.trusted.toggled, self.blurry.toggled,
+                    self.hide_blurry.toggled, self.hide_copies.toggled, self.hide_similar.toggled,
+                    self.shape.currentIndexChanged, self.min_mp.currentIndexChanged,
                     self.invert.toggled, self.date_from.dateChanged, self.date_to.dateChanged,
                     self.time_from.timeChanged, self.time_to.timeChanged,
                     self.place.currentIndexChanged, self.kind.currentIndexChanged,
@@ -485,9 +505,10 @@ class FilterPanel(QScrollArea):
             self.use_time.setChecked(False)
             for b in self.day_btns:
                 b.setChecked(True)
-            for box in (self.skip_bank, self.skip_off, self.trusted, self.blurry, self.invert):
+            for box in (self.skip_bank, self.skip_off, self.trusted, self.blurry, self.invert,
+                        self.hide_blurry, self.hide_copies, self.hide_similar):
                 box.setChecked(False)
-            for combo in (self.place, self.kind, self.mark, self.book):
+            for combo in (self.place, self.kind, self.mark, self.book, self.shape, self.min_mp):
                 combo.setCurrentIndex(0)
             for i in range(self.cameras.count()):
                 self.cameras.item(i).setCheckState(Qt.CheckState.Checked)
@@ -548,6 +569,10 @@ class FilterPanel(QScrollArea):
         s.flags = self.MARK_CHOICES[self.mark.currentIndex()][1]
         if self.blurry.isChecked() and self.blur_threshold is not None:
             s.max_sharp = self.blur_threshold
+        if self.hide_blurry.isChecked() and self.blur_threshold is not None:
+            s.min_sharp = self.blur_threshold
+        s.shape = ["any", "landscape", "portrait", "square"][self.shape.currentIndex()]
+        s.min_pixels = [0, 2_000_000, 5_000_000, 8_000_000][self.min_mp.currentIndex()]
 
         total = self.cameras.count()
         checked = {self.cameras.item(i).data(Qt.ItemDataRole.UserRole) for i in range(total)
@@ -584,6 +609,16 @@ class FilterPanel(QScrollArea):
             parts.append(self.mark.currentText().lower())
         if self.blurry.isChecked():
             parts.append("possibly blurry")
+        if self.hide_blurry.isChecked():
+            parts.append("not blurry")
+        if self.shape.currentIndex():
+            parts.append(self.shape.currentText().lower())
+        if self.min_mp.currentIndex():
+            parts.append(self.min_mp.currentText().lower())
+        if self.hide_copies.isChecked():
+            parts.append("no copies")
+        if self.hide_similar.isChecked():
+            parts.append("no look-alikes")
         text = ", ".join(parts)
         if self.invert.isChecked():
             text = f"NOT ({text})" if text else "inverted"

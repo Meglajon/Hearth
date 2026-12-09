@@ -127,6 +127,9 @@ class FilterSpec:
     near: Optional[Tuple[float, float, float]] = None    # lat, lon, radius in metres
     near_mode: str = "inside"                            # inside | outside
     max_sharp: Optional[float] = None                    # "possibly blurry" threshold
+    min_sharp: Optional[float] = None                    # "hide possibly blurry"
+    shape: str = "any"                                   # any | landscape | portrait | square
+    min_pixels: int = 0                                  # e.g. 2_000_000 for "at least 2 MP"
     only_paths: Optional[Set[str]] = None                # e.g. duplicate groups / a collection
     invert: bool = False
 
@@ -170,6 +173,20 @@ def _core_match(m: PhotoMeta, s: FilterSpec) -> bool:
     if s.max_sharp is not None:
         if m.sharp is None or m.sharp > s.max_sharp:
             return False
+    if s.min_sharp is not None and m.sharp is not None and m.sharp <= s.min_sharp:
+        return False
+    if s.shape != "any":
+        if not (m.width and m.height):
+            return False
+        r = m.width / m.height
+        if s.shape == "landscape" and r <= 1.1:
+            return False
+        if s.shape == "portrait" and r >= 0.91:
+            return False
+        if s.shape == "square" and not 0.91 <= r <= 1.1:
+            return False
+    if s.min_pixels and m.kind == "image" and m.width * m.height < s.min_pixels:
+        return False
 
     uses_time = bool(s.date_from or s.date_to or s.weekdays is not None or s.time_from
                      or s.time_to or s.exclude_bank_holidays or s.exclude_ranges)

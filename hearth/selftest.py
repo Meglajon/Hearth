@@ -99,6 +99,7 @@ def _run(work: str, out: str) -> int:
 
     surprises = []
     expected = []                      # titles of pop-ups a check deliberately provokes
+    keep_open = set()                  # windows a check is working in: leave them alone
 
     def pump(seconds: float = 0.05) -> None:
         end = time.time() + seconds
@@ -120,6 +121,8 @@ def _run(work: str, out: str) -> int:
         modal = QApplication.activeModalWidget()
         if modal is not None and not isinstance(modal, QProgressDialog):
             title = modal.windowTitle()
+            if title in keep_open:
+                return
             text = getattr(modal, "text", lambda: "")()
             if title in expected:
                 expected.remove(title)
@@ -466,6 +469,11 @@ def _run(work: str, out: str) -> int:
     # ------------------------------------------------------------ rotate and straighten
     _edit_checks(photos, tagged, work, check, pump, wait_for, shot, window)
 
+    # ------------------------------------------------------------ montage / calendar pages
+    keep_open.add("Photo montage")
+    _montage_checks(photos, labels, work, check, pump, wait_for, shot)
+    keep_open.discard("Photo montage")
+
     # ------------------------------------------------------------ video playback
     if VIDEO_OK and clip in photos.items:
         _video_checks(photos, clip, check, pump, wait_for, shot, window)
@@ -742,6 +750,65 @@ def _mail_checks(mail, window, check, pump, shot) -> None:
     pump(0.3)
     check("mail: show marketing", choose("all") == len(msgs), str(mail.proxy.rowCount()))
     shot(window, "8_mail_all.png")
+
+
+def _montage_checks(photos, labels, work, check, pump, wait_for, shot) -> None:
+    from PIL import Image as _Image
+
+    from .apps.photos import montage as M
+
+    photos.filter.clear()
+    photos.grid.clearSelection()
+    photos.grid.setCurrentIndex(photos.model.index(0, 0))
+    pump(0.3)
+    dlg = photos.open_montage()
+    if not check("montage window opens", dlg is not None):
+        return
+    dlg.quiet = True
+    wait_for(lambda: dlg.montages, 30)
+    dlg.mode.setCurrentIndex(dlg.mode.findData("calendar"))
+    dlg.year.setCurrentIndex(dlg.year.findData(2026))
+    dlg.per_page.setValue(6)
+    dlg.titles.setChecked(True)
+    dlg.rebuild()
+    pump(0.5)
+    months = {m.title: m for m in dlg.montages}
+    june = months.get("June 2026")
+    chosen_all = [x.name for mont in dlg.montages for x in mont.chosen]
+    check("calendar: cover plus 12 months", len(dlg.montages) == 13 and dlg.montages[0].label == "2026-00 Cover",
+          str([m.label for m in dlg.montages][:3]))
+    check("months with photos get them, up to the limit", june is not None
+          and 0 < len(june.chosen) <= 6 and all(x.taken.month == 6 for x in june.chosen),
+          f"June: {len(june.chosen) if june else 0} photos")
+    cover = dlg.montages[0]
+    names = [x.name for x in cover.chosen]
+    check("no copies or videos in the montage",
+          not ("IMG_0012.jpg" in names and "IMG_0012 - Copy.jpg" in names)
+          and not any(n.endswith(".mp4") for n in chosen_all), str(names[:6]))
+    before = [x.path for x in june.chosen]
+    dlg.pages.setCurrentRow(dlg.montages.index(june))
+    pump(0.2)
+    dlg.shuffle(all_pages=False)
+    pump(0.3)
+    june2 = {m.title: m for m in dlg.montages}["June 2026"]
+    check("shuffle gives a different choice", [x.path for x in june2.chosen] != before
+          or len(june2.pool) <= len(before), f"{len(june2.pool)} available")
+    shot(dlg, "9_montage.png")
+    out = os.path.join(work, "calendar")
+    os.makedirs(out)
+    dlg.save_to(out)
+    ok = wait_for(lambda: dlg.saver is not None and dlg.saver.isFinished(), 120)
+    files = sorted(os.listdir(out))
+    expect = sum(1 for m in dlg.montages if m.chosen)
+    size = dpi = None
+    if files:
+        with _Image.open(os.path.join(out, files[0])) as im:
+            size, dpi = im.size, im.info.get("dpi")
+    check("montages saved at print resolution", ok and len(files) == expect
+          and size == M.page_pixels("A4 landscape") and dpi and round(dpi[0]) == 300,
+          f"{len(files)} files, {size}, {dpi}")
+    dlg.reject()
+    pump(0.3)
 
 
 def _edit_checks(photos, tagged, work, check, pump, wait_for, shot, window) -> None:

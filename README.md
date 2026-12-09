@@ -63,6 +63,29 @@ photo by a small angle against a grid. The bright frame shows what will be kept.
 The photo is saved again at high quality with its date, camera and location; the
 original goes to the Recycle Bin first, so it can always be restored.
 
+### Photo montages (e.g. calendar pages)
+
+**Montage…** (bottom bar, or Tools ▾) makes print-ready montages from the photos shown
+in the browser, or from the photos you've selected. Filter first: for example
+**Evenings & weekends**, **Hide copies**, **Hide look-alikes** and **At least 2 MP**.
+
+* **Calendar**: a cover for the year plus one page per month (13 images), each month
+  using photos taken in that month. Or 12 month pages only, one page for a whole
+  year, or one page from whatever you've chosen.
+* Set the most photos per page; a month with fewer good photos uses fewer, bigger ones.
+* Photos are spread across different days, copies and look-alike shots are left out,
+  and photos you've marked Keep (K) are used first. **Shuffle** picks again.
+* Pages: A4 or A3, landscape or portrait, or 30 cm square; layout in rows of whole
+  photos or an even grid; spacing, border, background and an optional month title.
+* Saved as high-resolution JPEGs at 300 dpi (A4 is 3508 x 2480 pixels), named
+  "2026-01 January.jpg" and so on.
+
+### More filters
+
+**Shape** (landscape/portrait/square), **Quality** (at least 2, 5 or 8 megapixels),
+**Hide possibly blurry**, **Hide copies** (one of each: edited "~2" versions, "(1)" and
+"- Copy" files, identical re-saves) and **Hide look-alikes** (the best of each burst).
+
 ### Large folders and backup drives
 
 The first time a folder is opened, every photo is read once and a thumbnail is made.

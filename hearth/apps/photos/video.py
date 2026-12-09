@@ -170,8 +170,13 @@ class VideoPlayer(QWidget):
         self.play_btn.setText("❚❚" if state == QMediaPlayer.PlaybackState.PlayingState else "▶")
 
     def _status(self, status) -> None:
-        if status == QMediaPlayer.MediaStatus.InvalidMedia:
+        S = QMediaPlayer.MediaStatus
+        if status == S.InvalidMedia:
             self._error(None, "This video's format isn't supported here.")
+        elif status in (S.LoadingMedia, S.StalledMedia, S.BufferingMedia):
+            self.time.setText("Loading…")
+        else:
+            self._update_time(self.player.position())
 
     def _error(self, _err, message: str) -> None:
         if self.path:

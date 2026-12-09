@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ...core.paths import pictures_dir
-from . import dupes, edit, filters, imaging, ops
+from . import dupes, edit, filters, imaging, montage, ops
 from .catalog import Catalog
 from .filters import distance_m
 from .grid import TILE_DEFAULT, TILE_MAX, TILE_MIN, GridView, PhotoDelegate, PhotoModel
@@ -376,6 +376,9 @@ class PhotosWidget(QWidget):
         self.book_new.setMenu(book_menu)
         self.book_btn = QPushButton("Copy selected → book (C)")
         self.move_btn = QPushButton("Move to…")
+        self.montage_btn = QPushButton("Montage…")
+        self.montage_btn.setToolTip("Make photo montages for printing - e.g. a calendar: a cover\n"
+                                    "plus one page per month - from the photos shown (or selected).")
         self.tools_btn = QToolButton()
         self.tools_btn.setText("Tools ▾")
         self.tools_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -386,6 +389,8 @@ class PhotosWidget(QWidget):
         tools.addSeparator()
         self.act_dupes = tools.addAction("Find identical copies")
         self.act_similar = tools.addAction("Find similar shots (bursts, retakes)")
+        tools.addSeparator()
+        self.act_montage = tools.addAction("Photo montage / calendar pages…")
         tools.addSeparator()
         self.act_date_names = tools.addAction("Name photo-book copies by date taken")
         self.act_date_names.setCheckable(True)
@@ -412,6 +417,7 @@ class PhotosWidget(QWidget):
         arow.addWidget(self.book_btn)
         arow.addSpacing(10)
         arow.addWidget(self.move_btn)
+        arow.addWidget(self.montage_btn)
         arow.addWidget(self.tools_btn)
         arow.addStretch(1)
         arow.addWidget(self.delete_btn)
@@ -459,6 +465,7 @@ class PhotosWidget(QWidget):
         self.act_open_book.triggered.connect(lambda *_: self.open_book_folder())
         self.book_btn.clicked.connect(lambda *_: self.copy_to_book())
         self.move_btn.clicked.connect(lambda *_: self.move_selected())
+        self.montage_btn.clicked.connect(lambda *_: self.open_montage())
         self.delete_btn.clicked.connect(lambda *_: self.delete_rejected())
 
         self.act_same_day.triggered.connect(lambda *_: self.select_same_day())
@@ -466,6 +473,7 @@ class PhotosWidget(QWidget):
         self.act_clear_shown.triggered.connect(lambda *_: self.mark_all_shown(0))
         self.act_dupes.triggered.connect(lambda *_: self.find_exact_duplicates())
         self.act_similar.triggered.connect(lambda *_: self.find_similar())
+        self.act_montage.triggered.connect(lambda *_: self.open_montage())
         self.act_date_names.toggled.connect(lambda on: self.settings.set("book_date_names", bool(on)))
         self.act_captions.toggled.connect(self._captions_toggled)
         self.act_clear_cache.triggered.connect(lambda *_: self.clear_thumb_cache())
@@ -671,7 +679,7 @@ class PhotosWidget(QWidget):
             shown = [m for p, m in self.items.items() if p in groups]
             shown.sort(key=lambda m: groups[m.path])
         else:
-            if self.filter.blurry.isChecked():
+            if self.filter.blurry.isChecked() or self.filter.hide_blurry.isChecked():
                 self.filter.blur_threshold = filters.percentile(
                     [m.sharp for m in self.items.values() if m.sharp is not None], 10)
             spec = self.filter.spec()
@@ -682,6 +690,10 @@ class PhotosWidget(QWidget):
                 shown = [m for m in shown if m.path in self.book_sources]
             elif mode == 2:
                 shown = [m for m in shown if m.path not in self.book_sources]
+            if self.filter.hide_copies.isChecked():
+                shown = montage.collapse_copies(shown)
+            if self.filter.hide_similar.isChecked():
+                shown = montage.collapse_lookalikes(shown)
             shown.sort(key=self._sort_key())
 
         same = len(shown) == len(self.model.items) and all(
@@ -986,6 +998,40 @@ class PhotosWidget(QWidget):
                 selection.select(idx, idx)
         sel.select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         self.ctx.set_status(f"Selected everything shown from {day.strftime('%A %d %B %Y')}.")
+
+    # ================================================================ montage
+    def montage_pool(self) -> Tuple[List[PhotoMeta], str]:
+        selected = self._selected()
+        if len(selected) > 1:
+            pool = selected
+            text = (f"Using the {len(pool):,} selected photos. To use everything shown instead, "
+                    "close this and click a single photo first.")
+        else:
+            pool = list(self.model.items)
+            desc = self.filter.describe() if self.groups is None else ""
+            text = (f"Using the {len(pool):,} photos shown in the browser"
+                    + (f" (filter: {desc})" if desc else "") + ". Tip: filter first - e.g. "
+                    "'Evenings & weekends', 'Hide copies', 'At least 2 MP' - or select photos.")
+        return pool, text
+
+    def open_montage(self):
+        from .montage_dialog import MontageDialog
+        pool, text = self.montage_pool()
+        if not [m for m in pool if m.kind == "image"]:
+            QMessageBox.information(self, "Photo montage", "There are no photos to use - open a "
+                                    "folder and show (or select) some photos first.")
+            return None
+        dlg = MontageDialog(pool, text, self.thumbs.cache_dir, self.settings, self)
+        self._montage_dialog = dlg
+        dlg.finished.connect(lambda *_: self._montage_closed(dlg))
+        dlg.open()
+        return dlg
+
+    def _montage_closed(self, dlg) -> None:
+        analysed = [m for m in getattr(dlg, "analysed_metas", []) if m.dhash]
+        if analysed:
+            self.catalog.upsert_many(analysed)
+        self._montage_dialog = None
 
     # ================================================================ rotate & straighten
     def _after_edit(self, m: PhotoMeta) -> None:
