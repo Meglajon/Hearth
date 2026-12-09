@@ -1033,7 +1033,8 @@ class PhotosWidget(QWidget):
             QMessageBox.information(self, "Photo montage", "There are no photos to use - open a "
                                     "folder and show (or select) some photos first.")
             return None
-        dlg = MontageDialog(pool, text, self.thumbs.cache_dir, self.settings, self)
+        dlg = MontageDialog(pool, text, self.thumbs.cache_dir, self.settings, self,
+                            current=self._current())
         self._montage_dialog = dlg
         dlg.finished.connect(lambda *_: self._montage_closed(dlg))
         dlg.open()

@@ -532,6 +532,7 @@ class MontageSpec:
     seed: int = 0                                     # collage sizes change with Shuffle
     title: str = ""                                   # e.g. "January 2026"; empty = none
     scale: float = 1.0                                 # <1 for quick previews
+    mosaic: Optional[object] = None                    # a photomosaic.Mosaic: recreate a photo
 
 
 @dataclass
@@ -542,6 +543,7 @@ class Montage:
     chosen: List[PhotoMeta] = field(default_factory=list)
     seed: int = 0
     excluded: set = field(default_factory=set)          # photos you clicked off this page
+    mosaic: Optional[object] = None                    # photomosaic.Mosaic for "mosaic" pages
 
 
 def _font(size: int):
@@ -592,6 +594,17 @@ def render(chosen: Sequence[PhotoMeta], spec: MontageSpec,
                   font=font, anchor="mm")
         top = margin + band
     area_w, area_h = W - 2 * margin, H - top - margin
+    if spec.mosaic is not None:
+        from . import photomosaic
+        # the grid comes from the full-size page, so the preview and the saved page match
+        full_top = spec.margin_mm * MM + (ph * 0.085 if spec.title else 0)
+        cols, rows = photomosaic.grid_size(spec.mosaic.cols, pw - 2 * spec.margin_mm * MM,
+                                           ph - full_top - spec.margin_mm * MM)
+        photomosaic.draw(page, (margin, top, area_w, area_h), spec.mosaic,
+                         {m.path: m for m in chosen}, cols, rows, gap, spec.seed,
+                         loader=loader, target_loader=loader, workers=workers,
+                         progress=progress, placed=placed)
+        return page
     cells = layout(chosen, area_w, area_h, gap, spec.style, spec.seed)
     if placed is not None:
         placed.extend((m, (margin + c.x, top + c.y, c.w, c.h)) for m, c in zip(chosen, cells))
@@ -631,6 +644,7 @@ MODES = [
     ("months", "One montage per month (12 images)"),
     ("year", "One montage for the whole year"),
     ("shown", "One montage from the photos chosen in the browser"),
+    ("mosaic", "Photo mosaic: recreate one photo out of all the others"),
 ]
 
 
@@ -639,6 +653,8 @@ def plan(pool: Sequence[PhotoMeta], mode: str, year: int) -> List[Montage]:
     dated = [m for m in pool if m.taken is not None and m.kind == "image"]
     if mode == "shown":
         return [Montage("", "Montage", list(dated))]
+    if mode == "mosaic":
+        return [Montage("", "Mosaic", list(dated))]
     in_year = [m for m in dated if m.taken.year == year]
     out: List[Montage] = []
     if mode in ("calendar", "year"):

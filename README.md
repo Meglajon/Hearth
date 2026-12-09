@@ -89,6 +89,19 @@ in the browser, or from the photos you've selected. Filter first: for example
 * Saved as high-resolution JPEGs at 300 dpi (A4 is 3508 x 2480 pixels), named
   "2026-01 January.jpg" and so on.
 
+### Photo mosaics
+
+Choose **Photo mosaic** under **Make** to recreate one photo out of all the others: every
+other photo shown in the browser becomes a tiny tile, placed where its colours match.
+
+* The photo to recreate is the one you last clicked in the browser; **Choose…** picks another.
+* **Photos across** sets how fine it is (70 across on A4 is about 4 mm per photo).
+* **Original showing through** blends a little of the photo over the tiles so it shows
+  more clearly from a distance; 0 % uses only your photos.
+* A photo is never used right next to itself, and repeats are spread out. Click a tile
+  in the preview to stop using that photo; **Shuffle** rearranges.
+* Space between photos of 0 mm looks best. Saved at 300 dpi like the other montages.
+
 ### More filters
 
 **Shape** (landscape/portrait/square), **Quality** (at least 2, 5 or 8 megapixels),

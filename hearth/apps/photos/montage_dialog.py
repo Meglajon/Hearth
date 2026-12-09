@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QLabel, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
                                QPushButton, QSpinBox, QSplitter, QToolTip, QVBoxLayout, QWidget)
 
-from . import imaging, montage as M
-from .meta import PhotoMeta
+from . import imaging, montage as M, photomosaic
+from .meta import PhotoMeta, read_meta
 from .panels import ImageCanvas
 from .thumbs import pil_to_qimage
 
@@ -145,6 +145,44 @@ class AnalyseThread(QThread):
         self.done.emit()
 
 
+class FeatureThread(QThread):
+    """Works out the colours of each photo (from its thumbnail) for photo mosaics."""
+
+    progress = Signal(int, int)
+    done = Signal()
+
+    def __init__(self, metas: List[PhotoMeta], cache_dir, parent=None):
+        super().__init__(parent)
+        self.metas, self.cache_dir = metas, cache_dir
+        self.result: dict = {}
+        self.stop = False
+
+    def run(self) -> None:
+        def one(m: PhotoMeta):
+            if self.stop:
+                return m.path, None
+            try:
+                cached = imaging.find_cached(self.cache_dir, m.path, m.size, m.mtime)
+                if cached is not None:
+                    im = Image.open(cached)
+                    im.draft("RGB", (64, 64))
+                else:
+                    im, _ = imaging.get_thumb(self.cache_dir, m.path, m.size, m.mtime)
+                return m.path, photomosaic.features(im)
+            except Exception:
+                return m.path, None
+        total = len(self.metas)
+        with ThreadPoolExecutor(max_workers=max(2, min(8, os.cpu_count() or 4))) as pool:
+            for i, (path, f) in enumerate(pool.map(one, self.metas), 1):
+                if f is not None:
+                    self.result[path] = f
+                if i % 20 == 0 or i == total:
+                    self.progress.emit(i, total)
+                if self.stop:
+                    break
+        self.done.emit()
+
+
 class SaveThread(QThread):
     """Draws each page at full print resolution and saves it."""
 
@@ -178,7 +216,7 @@ class SaveThread(QThread):
 
 class MontageDialog(QDialog):
     def __init__(self, pool: Sequence[PhotoMeta], source_text: str, cache_dir, settings,
-                 parent=None):
+                 parent=None, current: Optional[PhotoMeta] = None):
         super().__init__(parent)
         self.setWindowTitle("Photo montage")
         self.resize(1400, 900)
@@ -196,6 +234,11 @@ class MontageDialog(QDialog):
         self._icon_timer.timeout.connect(self._next_icon)
         self.analyser: Optional[AnalyseThread] = None
         self.saver: Optional[SaveThread] = None
+        self.featurer: Optional[FeatureThread] = None
+        self._features: dict = {}                  # photo -> its colours, for mosaics
+        self._mosaic: Optional[photomosaic.Mosaic] = None
+        self.target: Optional[PhotoMeta] = current if current is not None and current.kind == "image" \
+            else None
         opts = settings.get("montage", {}) or {}
 
         outer = QHBoxLayout(self)
@@ -238,6 +281,37 @@ class MontageDialog(QDialog):
         f1.addRow("Most photos per month page", self.per_page)
         f1.addRow("Most photos on the cover / year page", self.per_cover)
         lcol.addWidget(what)
+
+        self.mosaic_box = QGroupBox("Photo mosaic")
+        fm = QFormLayout(self.mosaic_box)
+        trow = QHBoxLayout()
+        self.target_label = QLabel("")
+        self.target_label.setWordWrap(True)
+        self.target_btn = QPushButton("Choose…")
+        self.target_btn.setToolTip("Pick the photo to recreate")
+        self.target_btn.clicked.connect(lambda *_: self.choose_target())
+        trow.addWidget(self.target_label, 1)
+        trow.addWidget(self.target_btn)
+        self.cols = QSpinBox()
+        self.cols.setRange(10, 250)
+        self.cols.setValue(int(opts.get("mosaic_cols", 70)))
+        self.cols.setToolTip("How many little photos across the page. More = finer detail\n"
+                             "and tinier photos (70 across on A4 is about 4 mm each).")
+        self.tint = QSpinBox()
+        self.tint.setRange(0, 70)
+        self.tint.setSuffix(" %")
+        self.tint.setValue(int(opts.get("mosaic_tint", 20)))
+        self.tint.setToolTip("Blend a little of the original over the little photos, so the\n"
+                             "picture shows more clearly. 0 = only your photos.")
+        fm.addRow("Photo to recreate", trow)
+        fm.addRow("Photos across", self.cols)
+        fm.addRow("Original showing through", self.tint)
+        mtip = QLabel("Every other photo shown in the browser becomes a tiny tile, placed where "
+                      "its colours match. Click a tile in the preview to stop using that photo.")
+        mtip.setWordWrap(True)
+        mtip.setObjectName("muted")
+        fm.addRow(mtip)
+        lcol.addWidget(self.mosaic_box)
 
         look = QGroupBox("Look")
         f2 = QFormLayout(look)
@@ -298,6 +372,7 @@ class MontageDialog(QDialog):
         f3.addWidget(self.no_repeat)
         f3.addWidget(tip)
         lcol.addWidget(pick)
+        self.pick_box = pick
         lcol.addStretch(1)
         self.status = QLabel("")
         self.status.setWordWrap(True)
@@ -356,7 +431,7 @@ class MontageDialog(QDialog):
         self._timer.timeout.connect(self.rebuild)
         for w in (self.mode, self.year, self.page, self.style, self.background):
             w.currentIndexChanged.connect(lambda *_: self._changed())
-        for w in (self.per_page, self.per_cover, self.gap, self.margin):
+        for w in (self.per_page, self.per_cover, self.gap, self.margin, self.cols, self.tint):
             w.valueChanged.connect(lambda *_: self._changed())
         for w in (self.titles, self.prefer_keep, self.avoid_similar, self.no_repeat):
             w.toggled.connect(lambda *_: self._changed())
@@ -386,10 +461,56 @@ class MontageDialog(QDialog):
 
     def _sync_enabled(self) -> None:
         mode = self.mode.currentData()
-        self.year.setEnabled(mode != "shown")
+        self.year.setEnabled(mode not in ("shown", "mosaic"))
         self.per_page.setEnabled(mode in ("calendar", "months"))
         self.per_cover.setEnabled(mode in ("calendar", "year", "shown"))
         self.no_repeat.setEnabled(mode == "calendar")
+        self.style.setEnabled(mode != "mosaic")
+        self.mosaic_box.setVisible(mode == "mosaic")
+        self.pick_box.setVisible(mode != "mosaic")
+        self.titles.setEnabled(mode != "mosaic")
+        for w in (self.year, self.per_page, self.per_cover, self.style, self.titles):  # not for mosaics
+            w.setVisible(mode != "mosaic")
+            label = self._form_label(w)
+            if label is not None:
+                label.setVisible(mode != "mosaic")
+        self._show_target()
+
+    def _form_label(self, w):
+        form = w.parentWidget().layout() if w.parentWidget() else None
+        return form.labelForField(w) if isinstance(form, QFormLayout) else None
+
+    def _show_target(self) -> None:
+        t = self.target
+        if t is None:
+            self.target_label.setText("None yet - click Choose…, or close this, click a photo "
+                                      "in the browser and open Montage again")
+        else:
+            when = t.taken.strftime("%d %b %Y") if t.taken else ""
+            self.target_label.setText(f"{t.name}  {when}")
+
+    def choose_target(self) -> None:
+        start = os.path.dirname(self.target.path) if self.target else (
+            os.path.dirname(self.pool[0].path) if self.pool else "")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Photo to recreate", start,
+            "Photos (*.jpg *.jpeg *.png *.heic *.heif *.webp *.tif *.tiff *.bmp)")
+        if path:
+            self.set_target(path)
+
+    def set_target(self, path: str) -> None:
+        known = {os.path.normcase(m.path): m for m in self.pool}
+        meta = known.get(os.path.normcase(path))
+        if meta is None:
+            try:
+                meta = read_meta(path)
+            except Exception:
+                meta = None
+        if meta is None:
+            return
+        self.target = meta
+        self._show_target()
+        self.rebuild()
 
     def _remember(self) -> None:
         self.settings.set("montage", {
@@ -399,12 +520,13 @@ class MontageDialog(QDialog):
             "margin": self.margin.value(), "background": self.background.currentText(),
             "titles": self.titles.isChecked(), "prefer_keep": self.prefer_keep.isChecked(),
             "avoid_similar": self.avoid_similar.isChecked(), "no_repeat": self.no_repeat.isChecked(),
+            "mosaic_cols": self.cols.value(), "mosaic_tint": self.tint.value(),
         })
 
     def spec(self, mont: M.Montage, scale: float = 1.0) -> M.MontageSpec:
         return M.MontageSpec(page=self.page.currentText(), margin_mm=self.margin.value(),
                              gap_mm=self.gap.value(), background=self.background.currentText(),
-                             style=self.style.currentData(), seed=mont.seed,
+                             style=self.style.currentData(), seed=mont.seed, mosaic=mont.mosaic,
                              title=mont.title if self.titles.isChecked() else "", scale=scale)
 
     # ================================================================ analysis
@@ -433,6 +555,9 @@ class MontageDialog(QDialog):
         mode = self.mode.currentData()
         year = self.year.currentData() or 0
         plans = M.plan(self.pool, mode, int(year))
+        if mode == "mosaic":
+            self._rebuild_mosaic(plans[0], seeds, removed)
+            return
         used: set = set()
         # month pages first, so the cover can avoid repeating them
         order = sorted(range(len(plans)), key=lambda i: plans[i].label.endswith("Cover"))
@@ -453,6 +578,58 @@ class MontageDialog(QDialog):
             used.update(m.path for m in p.chosen)
         self.montages = plans
         self._fill_pages()
+
+    def _rebuild_mosaic(self, p: M.Montage, seeds: dict, removed: dict) -> None:
+        if self.target is None:
+            self.target = max(p.pool, key=lambda m: ((m.flag == 1), not m.name.lower().startswith(
+                ("screenshot", "screen shot")), (m.width or 0) * (m.height or 0) > 2_000_000,
+                m.sharp or 0.0), default=None)
+            self._show_target()
+        if self.target is None:
+            self.montages = []
+            self._fill_pages()
+            return
+        stem = os.path.splitext(self.target.name)[0]
+        p.title, p.label = "", f"Mosaic - {stem}"
+        p.seed = seeds.get(p.label, 0)
+        p.excluded = removed.setdefault(p.label, set())
+        tiles = [m for m in p.pool if m.path != self.target.path and m.path not in p.excluded]
+        missing = [m for m in tiles if m.path not in self._features]   # None = couldn't be read
+        if missing:
+            self._measure_colours(missing)
+            return
+        if self._mosaic is None or self._mosaic.target != self.target.path:
+            self._mosaic = photomosaic.Mosaic(self.target.path)
+        mos = self._mosaic
+        mos.cols, mos.tint = self.cols.value(), self.tint.value() / 100.0
+        mos.tiles = {m.path: self._features[m.path] for m in tiles if self._features.get(m.path)}
+        p.chosen = [m for m in tiles if m.path in mos.tiles]
+        p.mosaic = mos
+        self.montages = [p]
+        self._fill_pages()
+
+    def _measure_colours(self, missing: List[PhotoMeta]) -> None:
+        if self.featurer is not None and self.featurer.isRunning():
+            return
+        self.status.setText(f"Measuring the colours of {len(missing):,} photos for the mosaic "
+                            "(only needed once while this window is open)…")
+        self.bar.setVisible(True)
+        self.bar.setRange(0, len(missing))
+        self.save_btn.setEnabled(False)
+        self.featurer = FeatureThread(missing, self.cache_dir, self)
+        self.featurer.progress.connect(lambda d, t: self.bar.setValue(d))
+        self.featurer.done.connect(self._measured)
+        self.featurer.start()
+
+    def _measured(self) -> None:
+        self.bar.setVisible(False)
+        self.save_btn.setEnabled(True)
+        if self.featurer is not None:
+            self._features.update(self.featurer.result)
+            for m in self.featurer.metas:            # unreadable ones: don't ask again
+                self._features.setdefault(m.path, None)
+        self.status.setText("")
+        self.rebuild()
 
     def _preview_image(self, m: PhotoMeta, target: Tuple[int, int]) -> Image.Image:
         """A small copy of a photo for previews: from the thumbnail cache, kept in memory.
@@ -484,6 +661,8 @@ class MontageDialog(QDialog):
 
     def _render_preview(self, mont: M.Montage, scale: float, placed: Optional[list] = None) -> Image.Image:
         metas = {m.path: m for m in mont.chosen}
+        if mont.mosaic is not None and self.target is not None:
+            metas[self.target.path] = self.target
 
         def loader(target, path):
             return self._preview_image(metas[path], target)
@@ -525,7 +704,7 @@ class MontageDialog(QDialog):
             for mont in self.montages:
                 n = len(mont.chosen)
                 empty += n == 0
-                label = mont.title or "Montage"
+                label = mont.title or ("Mosaic" if mont.mosaic is not None else "Montage")
                 self.pages.addItem(QListWidgetItem(f"{label}\n{n} photo{'s' if n != 1 else ''}"))
             self.pages.blockSignals(False)
             self.pages.setCurrentRow(min(row, self.pages.count() - 1))
@@ -574,6 +753,12 @@ class MontageDialog(QDialog):
             self.preview.set_page(pil_to_qimage(self._render_preview(mont, PREVIEW_SCALE, boxes)), boxes)
         finally:
             QApplication.restoreOverrideCursor()
+        if mont.mosaic is not None:
+            mos = mont.mosaic
+            used = len(set(mos._memo[next(iter(mos._memo))])) if mos._memo else 0
+            self.page_info.setText(f"{self.target.name if self.target else ''} recreated from "
+                                   f"{used:,} of {len(mont.chosen):,} photos, {mos.cols} across")
+            return
         days = len({m.taken.date() for m in mont.chosen})
         keeps = sum(1 for m in mont.chosen if m.flag == 1)
         self.page_info.setText(
@@ -642,9 +827,9 @@ class MontageDialog(QDialog):
         QMessageBox.warning(self, "Photo montage", f"Saving stopped: {message}")
 
     def done(self, result: int) -> None:
-        for t in (self.analyser, self.saver):
+        for t in (self.analyser, self.featurer, self.saver):
             if t is not None and t.isRunning():
-                if isinstance(t, AnalyseThread):
+                if isinstance(t, (AnalyseThread, FeatureThread)):
                     t.stop = True
                 t.wait(60000)
         super().done(result)

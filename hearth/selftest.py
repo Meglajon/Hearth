@@ -871,6 +871,46 @@ def _montage_checks(photos, labels, work, check, pump, wait_for, shot) -> None:
     check("mosaic of every photo previews quickly", len(mosaic.chosen) >= 50 and took < 10,
           f"{len(mosaic.chosen)} photos in {took:.1f}s")
     shot(dlg, "9b_mosaic.png")
+    # a photo mosaic: one photo recreated out of all the others
+    dlg.mode.setCurrentIndex(dlg.mode.findData("mosaic"))
+    dlg.cols.setValue(40)
+    dlg.tint.setValue(20)
+    dlg.gap.setValue(0)
+    t0 = time.perf_counter()
+    dlg.rebuild()
+    wait_for(lambda: dlg.montages and dlg.montages[0].mosaic is not None
+             and not (dlg.featurer and dlg.featurer.isRunning()), 60)
+    pump(0.5)
+    took = time.perf_counter() - t0
+    pm = dlg.montages[0] if dlg.montages else None
+    cv = dlg.preview
+    check("photo mosaic: a photo rebuilt from the others",
+          pm is not None and pm.mosaic is not None and dlg.target is not None
+          and dlg.target.path not in [x.path for x in pm.chosen] and len(cv.boxes) >= 40 * 20,
+          f"{len(cv.boxes)} tiles from {len(pm.chosen) if pm else 0} photos in {took:.1f}s")
+    shot(dlg, "9c_photo_mosaic.png")
+    if pm is not None and cv.boxes:
+        drop = cv.boxes[len(cv.boxes) // 2][0]
+        dlg.remove_photo(drop)
+        pump(0.5)
+        pm2 = dlg.montages[0]
+        check("clicking a tile stops using that photo in the mosaic",
+              drop.path not in {b[0].path for b in dlg.preview.boxes} and drop.path in pm2.excluded)
+        dlg.undo_remove()
+        pump(0.3)
+        out2 = os.path.join(work, "mosaic")
+        os.makedirs(out2)
+        dlg.save_to(out2)
+        ok = wait_for(lambda: dlg.saver is not None and dlg.saver.isFinished(), 120)
+        files = sorted(os.listdir(out2))
+        size = None
+        if files:
+            with _Image.open(os.path.join(out2, files[0])) as im:
+                size = im.size
+        check("photo mosaic saved at print resolution", ok and len(files) == 1
+              and size == M.page_pixels("A4 landscape") and files[0].startswith("Mosaic - "),
+              f"{files}, {size}")
+    dlg.mode.setCurrentIndex(dlg.mode.findData("calendar"))
     dlg.reject()
     pump(0.3)
 
