@@ -54,15 +54,26 @@ def hamming(a: str, b: str) -> int:
     return bin(int(a, 16) ^ int(b, 16)).count("1")
 
 
-def similar_groups(metas: Sequence[PhotoMeta], max_distance: int = 6, window: int = 25,
-                   max_gap_seconds: int = 120) -> List[List[PhotoMeta]]:
-    """Groups of look-alike photos taken close together in time (bursts, retakes).
+BURST_SECONDS = 4        # photos this close together are one moment, however they look
+SCENE_SECONDS = 120      # within two minutes, a looser "looks alike" test
+SCENE_DISTANCE = 16      # dhash bits (of 64) for "same scene, slightly different"
+SAME_DISTANCE = 6        # near-identical, whenever taken
 
-    Photos are compared only with their neighbours in time order, so this stays
-    fast on large libraries. Within each group the sharpest photo comes first.
+
+def similar_groups(metas: Sequence[PhotoMeta], max_distance: int = SAME_DISTANCE, window: int = 60,
+                   max_gap_seconds: int = SCENE_SECONDS, burst_seconds: int = BURST_SECONDS,
+                   scene_distance: int = SCENE_DISTANCE) -> List[List[PhotoMeta]]:
+    """Groups of repeated shots of the same moment (bursts, retakes).
+
+    Two photos are the same moment if they were taken within `burst_seconds` of each
+    other (three shots in one second always count, even if the subject moved), or
+    within `max_gap_seconds` and look alike (`scene_distance`), or look nearly
+    identical (`max_distance`). Groups chain: a run of shots each a second or two
+    apart is one moment. Within each group the sharpest photo comes first.
     """
-    items = [m for m in metas if m.dhash and m.taken and m.kind == "image"]
+    items = [m for m in metas if m.taken and m.kind == "image"]
     items.sort(key=lambda m: (m.taken, m.path))
+    hashes = [int(m.dhash, 16) if m.dhash else None for m in items]
     parent = list(range(len(items)))
 
     def find(i: int) -> int:
@@ -74,9 +85,14 @@ def similar_groups(metas: Sequence[PhotoMeta], max_distance: int = 6, window: in
     for i, a in enumerate(items):
         for j in range(i + 1, min(i + 1 + window, len(items))):
             b = items[j]
-            if (b.taken - a.taken).total_seconds() > max_gap_seconds:
+            gap = (b.taken - a.taken).total_seconds()
+            if gap > max_gap_seconds:
                 break
-            if hamming(a.dhash, b.dhash) <= max_distance:
+            same = gap <= burst_seconds
+            if not same and hashes[i] is not None and hashes[j] is not None:
+                d = bin(hashes[i] ^ hashes[j]).count("1")
+                same = d <= max(max_distance, scene_distance)
+            if same:
                 ra, rb = find(i), find(j)
                 if ra != rb:
                     parent[rb] = ra

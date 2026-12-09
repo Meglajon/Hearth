@@ -161,3 +161,54 @@ def test_big_mosaic_is_fast_and_full():
     t = time.perf_counter()
     chosen = M.choose(ms, 300, seed=1)
     assert len(chosen) == 300 and time.perf_counter() - t < 3
+
+
+def test_moments_bursts_count_as_one_whatever_they_look_like():
+    from hearth.apps.photos.dupes import similar_groups
+    t = datetime(2026, 8, 2, 14, 0, 0)
+    burst = [meta(f"b{i}.jpg", t + timedelta(milliseconds=400 * i), dhash=hexhash(100 + i), sharp=10 + i)
+             for i in range(3)]                                    # 3 in about a second, all different
+    later = meta("later.jpg", t + timedelta(seconds=10), dhash=hexhash(200))      # different shot
+    retake = meta("retake.jpg", t + timedelta(seconds=70),
+                  dhash=f"{int(hexhash(200), 16) ^ 0x3FFF:016x}")            # 14 bits off: same scene
+    far = meta("far.jpg", t + timedelta(minutes=30), dhash=hexhash(300))
+    groups = similar_groups(burst + [later, retake, far])
+    as_names = sorted(sorted(m.name for m in g) for g in groups)
+    assert as_names == [["b0.jpg", "b1.jpg", "b2.jpg"], ["later.jpg", "retake.jpg"]]
+    kept = sorted(m.name for m in M.collapse_lookalikes(burst + [later, retake, far]))
+    assert len(kept) == 3 and "far.jpg" in kept and sum(n.startswith("b") for n in kept) == 1
+    chosen = M.choose(burst + [later, retake, far], 10)
+    assert sum(m.name.startswith("b") for m in chosen) == 1        # never two from one burst
+    assert len(chosen) == 3
+
+
+@pytest.mark.parametrize("n", [3, 5, 9, 12, 20, 60, 150])
+def test_collage_mixes_sizes_and_keeps_shapes(n):
+    import random
+    rnd = random.Random(n)
+    shapes = [(4032, 3024), (2268, 4032), (4000, 2250), (3000, 3000)]
+    ms = [meta(f"c{i}.jpg", datetime(2026, 1, 1) + timedelta(hours=i), *shapes[rnd.randrange(4)])
+          for i in range(n)]
+    W, H = 3390, 2362
+    cells = M.layout(ms, W, H, 12, "collage", seed=1)
+    _check_cells(cells, W, H)
+    trims = sorted(max((c.w / c.h) / (m.width / m.height), (m.width / m.height) / (c.w / c.h))
+                   for m, c in zip(ms, cells))
+    allowed = 1.16 if n > 6 else 1.26                               # a few photos may trim a bit more
+    assert trims[len(trims) // 2] < allowed and trims[-1] < 1.35      # photos keep their shape
+    areas = sorted(c.w * c.h for c in cells)
+    if n >= 9:
+        assert areas[-1] / areas[len(areas) // 2] > 1.4             # some clearly bigger
+    assert sum(areas) / (W * H) > 0.85
+    assert M.layout(ms, W, H, 12, "collage", seed=1) == cells       # same until shuffled
+
+
+def test_keep_marked_photos_come_out_bigger():
+    ms = [meta(f"k{i}.jpg", datetime(2026, 1, 1) + timedelta(hours=i)) for i in range(12)]
+    ms[5].flag = 1
+    sizes = []
+    for seed in range(8):
+        cells = M.layout(ms, 3390, 2362, 12, "collage", seed=seed)
+        areas = [c.w * c.h for c in cells]
+        sizes.append(areas[5] / (sum(areas) / len(areas)))
+    assert sum(sizes) / len(sizes) > 1.3

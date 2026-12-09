@@ -380,9 +380,10 @@ class FilterPanel(QScrollArea):
         self.hide_copies.setToolTip("Edited versions (~2), '(1)' and '- Copy' files, and identical\n"
                                     "pictures saved under other names: only the best one is shown.")
         wt.addRow(self.hide_copies)
-        self.hide_similar = QCheckBox("Hide look-alikes - best of each burst")
-        self.hide_similar.setToolTip("Several near-identical shots taken moments apart:\n"
-                                     "only the best (Keep-marked, then sharpest) is shown.")
+        self.hide_similar = QCheckBox("Hide repeats - best shot of each moment")
+        self.hide_similar.setToolTip("Shots taken within a few seconds of each other, or similar\n"
+                                     "shots of the same scene within two minutes, count as one\n"
+                                     "moment: only the best (Keep-marked, then sharpest) is shown.")
         wt.addRow(self.hide_similar)
         col.addWidget(what)
 

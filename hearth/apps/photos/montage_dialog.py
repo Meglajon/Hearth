@@ -8,12 +8,12 @@ from collections import OrderedDict
 from typing import List, Optional, Sequence, Tuple
 
 from PIL import Image
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
-                               QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget)
+                               QPushButton, QSpinBox, QSplitter, QToolTip, QVBoxLayout, QWidget)
 
 from . import imaging, montage as M
 from .meta import PhotoMeta
@@ -24,6 +24,95 @@ log = logging.getLogger("hearth.photos.montage")
 
 PREVIEW_SCALE = 0.26          # big preview: about 900 px wide for A4
 ICON_SCALE = 0.07
+
+
+class PreviewCanvas(ImageCanvas):
+    """The big page preview. Point at a photo to see which one it is; click to take it off."""
+
+    removed = Signal(object)                # the PhotoMeta clicked
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.boxes: list = []               # (meta, (x, y, w, h)) in preview-image pixels
+        self.hover = -1
+
+    def set_page(self, image, boxes) -> None:
+        self.boxes = list(boxes)
+        self.hover = -1
+        self.set_image(image)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if self.boxes else Qt.CursorShape.ArrowCursor)
+
+    def set_image(self, image, message: str = "") -> None:
+        if image is None:
+            self.boxes, self.hover = [], -1
+        super().set_image(image, message)
+
+    def _frame(self):
+        """Where the image sits in the widget, and how much it's scaled."""
+        if self._image is None:
+            return None
+        iw, ih = self._image.width(), self._image.height()
+        f = min(self.width() / iw, self.height() / ih)
+        return (self.width() - iw * f) / 2, (self.height() - ih * f) / 2, f
+
+    def box_at(self, pos: QPoint) -> int:
+        fr = self._frame()
+        if fr is None:
+            return -1
+        ox, oy, f = fr
+        x, y = (pos.x() - ox) / f, (pos.y() - oy) / f
+        for i, (_m, (bx, by, bw, bh)) in enumerate(self.boxes):
+            if bx <= x < bx + bw and by <= y < by + bh:
+                return i
+        return -1
+
+    def mouseMoveEvent(self, event) -> None:
+        i = self.box_at(event.position().toPoint())
+        if i != self.hover:
+            self.hover = i
+            self.update()
+            if i >= 0:
+                m = self.boxes[i][0]
+                when = m.taken.strftime("%d %b %Y %H:%M") if m.taken else ""
+                QToolTip.showText(event.globalPosition().toPoint(),
+                                  f"{m.name}  {when}\nClick to take this photo off the page")
+            else:
+                QToolTip.hideText()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self.hover != -1:
+            self.hover = -1
+            self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            i = self.box_at(event.position().toPoint())
+            if i >= 0:
+                self.removed.emit(self.boxes[i][0])
+                return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        fr = self._frame()
+        if fr is None or not (0 <= self.hover < len(self.boxes)):
+            return
+        ox, oy, f = fr
+        _m, (bx, by, bw, bh) = self.boxes[self.hover]
+        r = QRectF(ox + bx * f, oy + by * f, bw * f, bh * f)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(r, QColor(0, 0, 0, 90))
+        p.setPen(QPen(QColor("#ff5a4f"), 2))
+        p.drawRect(r.adjusted(1, 1, -1, -1))
+        size = max(12.0, min(28.0, min(r.width(), r.height()) * 0.35))
+        c = r.center()
+        p.drawLine(int(c.x() - size / 2), int(c.y() - size / 2), int(c.x() + size / 2), int(c.y() + size / 2))
+        p.drawLine(int(c.x() + size / 2), int(c.y() - size / 2), int(c.x() - size / 2), int(c.y() + size / 2))
+        p.end()
 
 
 class AnalyseThread(QThread):
@@ -97,6 +186,8 @@ class MontageDialog(QDialog):
         self.cache_dir = cache_dir
         self.settings = settings
         self.montages: List[M.Montage] = []
+        self.removed: dict = {}            # page label -> photos clicked off it
+        self._undo: List[Tuple[str, str]] = []
         self._thumb_cache: "OrderedDict[tuple, Image.Image]" = OrderedDict()
         self._thumb_bytes = 0
         self._icon_queue: List[int] = []
@@ -154,9 +245,12 @@ class MontageDialog(QDialog):
         self.page.addItems(list(M.PAGES))
         self.page.setCurrentText(opts.get("page", "A4 landscape"))
         self.style = QComboBox()
-        self.style.addItem("Rows - whole photos, barely trimmed", "justified")
+        self.style.addItem("Collage - mixed sizes", "collage")
+        self.style.addItem("Rows - whole photos, similar sizes", "justified")
         self.style.addItem("Even grid - equal boxes", "grid")
-        self.style.setCurrentIndex(max(0, self.style.findData(opts.get("style", "justified"))))
+        self.style.setCurrentIndex(max(0, self.style.findData(opts.get("layout", "collage"))))
+        self.style.setToolTip("Collage: some photos big, some small, each keeping its own shape. "
+                              "Photos marked Keep tend to get the big spaces. Shuffle to rearrange.")
         self.gap = QDoubleSpinBox()
         self.gap.setRange(0, 15)
         self.gap.setDecimals(1)
@@ -186,13 +280,17 @@ class MontageDialog(QDialog):
         f3 = QVBoxLayout(pick)
         self.prefer_keep = QCheckBox("Use photos marked Keep (✓) first")
         self.prefer_keep.setChecked(bool(opts.get("prefer_keep", True)))
-        self.avoid_similar = QCheckBox("Never two look-alike shots")
+        self.avoid_similar = QCheckBox("One photo per moment - no bursts or retakes")
+        self.avoid_similar.setToolTip("Shots taken within a few seconds of each other count as one "
+                                      "moment, and so do similar shots of the same scene within "
+                                      "two minutes. Only the best of each is used.")
         self.avoid_similar.setChecked(bool(opts.get("avoid_similar", True)))
         self.no_repeat = QCheckBox("Cover doesn't repeat the month pages' photos")
         self.no_repeat.setChecked(bool(opts.get("no_repeat", True)))
         tip = QLabel("Copies are always left out, and photos are spread across different days. "
-                     "Mark favourites with K in the browser to make sure they're used, and "
-                     "Shuffle for a different selection.")
+                     "Mark favourites with K in the browser to make sure they're used (and big). "
+                     "Click a photo in the preview to take it off the page; another takes its "
+                     "place. Shuffle for a different selection.")
         tip.setWordWrap(True)
         tip.setObjectName("muted")
         f3.addWidget(self.prefer_keep)
@@ -223,14 +321,20 @@ class MontageDialog(QDialog):
         self.pages.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.pages.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         rcol.addWidget(self.pages)
-        self.preview = ImageCanvas()
+        self.preview = PreviewCanvas()
+        self.preview.removed.connect(self.remove_photo)
         rcol.addWidget(self.preview, 1)
         prow = QHBoxLayout()
         self.page_info = QLabel("")
         self.page_info.setObjectName("muted")
         self.shuffle_one = QPushButton("Shuffle this page")
         self.shuffle_all = QPushButton("Shuffle all")
+        self.undo_btn = QPushButton("Put back")
+        self.undo_btn.setToolTip("Put back the last photo you clicked off")
+        self.undo_btn.setEnabled(False)
+        self.undo_btn.clicked.connect(lambda *_: self.undo_remove())
         prow.addWidget(self.page_info, 1)
+        prow.addWidget(self.undo_btn)
         prow.addWidget(self.shuffle_one)
         prow.addWidget(self.shuffle_all)
         rcol.addLayout(prow)
@@ -291,7 +395,7 @@ class MontageDialog(QDialog):
         self.settings.set("montage", {
             "mode": self.mode.currentData(), "per_page": self.per_page.value(),
             "per_cover": self.per_cover.value(), "page": self.page.currentText(),
-            "style": self.style.currentData(), "gap": self.gap.value(),
+            "layout": self.style.currentData(), "gap": self.gap.value(),
             "margin": self.margin.value(), "background": self.background.currentText(),
             "titles": self.titles.isChecked(), "prefer_keep": self.prefer_keep.isChecked(),
             "avoid_similar": self.avoid_similar.isChecked(), "no_repeat": self.no_repeat.isChecked(),
@@ -300,7 +404,7 @@ class MontageDialog(QDialog):
     def spec(self, mont: M.Montage, scale: float = 1.0) -> M.MontageSpec:
         return M.MontageSpec(page=self.page.currentText(), margin_mm=self.margin.value(),
                              gap_mm=self.gap.value(), background=self.background.currentText(),
-                             style=self.style.currentData(),
+                             style=self.style.currentData(), seed=mont.seed,
                              title=mont.title if self.titles.isChecked() else "", scale=scale)
 
     # ================================================================ analysis
@@ -325,6 +429,7 @@ class MontageDialog(QDialog):
     # ================================================================ choosing & previews
     def rebuild(self, keep_seeds: bool = True) -> None:
         seeds = {m.label: m.seed for m in self.montages} if keep_seeds else {}
+        removed = self.removed
         mode = self.mode.currentData()
         year = self.year.currentData() or 0
         plans = M.plan(self.pool, mode, int(year))
@@ -334,9 +439,10 @@ class MontageDialog(QDialog):
         for i in order:
             p = plans[i]
             p.seed = seeds.get(p.label, 0)
+            p.excluded = removed.setdefault(p.label, set())
             is_month = mode in ("calendar", "months") and not p.label.endswith("Cover")
             count = self.per_page.value() if is_month else self.per_cover.value()
-            pool = p.pool
+            pool = [m for m in p.pool if m.path not in p.excluded]
             if p.label.endswith("Cover") and self.no_repeat.isChecked():
                 fresh = [m for m in pool if m.path not in used]
                 if len(fresh) >= count:
@@ -376,12 +482,38 @@ class MontageDialog(QDialog):
             self._thumb_bytes -= old.width * old.height * 3
         return im
 
-    def _render_preview(self, mont: M.Montage, scale: float) -> Image.Image:
+    def _render_preview(self, mont: M.Montage, scale: float, placed: Optional[list] = None) -> Image.Image:
         metas = {m.path: m for m in mont.chosen}
 
         def loader(target, path):
             return self._preview_image(metas[path], target)
-        return M.render(mont.chosen, self.spec(mont, scale), loader=loader, workers=1)
+        return M.render(mont.chosen, self.spec(mont, scale), loader=loader, workers=1, placed=placed)
+
+    def remove_photo(self, meta: PhotoMeta) -> None:
+        """Take a photo off the page you're looking at; another fills its place if there is one."""
+        row = self.pages.currentRow()
+        if not (0 <= row < len(self.montages)):
+            return
+        mont = self.montages[row]
+        self.removed.setdefault(mont.label, set()).add(meta.path)
+        self._undo.append((mont.label, meta.path))
+        self.undo_btn.setEnabled(True)
+        self.rebuild(keep_seeds=True)
+        self.status.setText(f"Took {meta.name} off {mont.title or 'the page'}. "
+                            "Put back brings it back.")
+
+    def undo_remove(self) -> None:
+        if not self._undo:
+            return
+        label, path = self._undo.pop()
+        self.removed.get(label, set()).discard(path)
+        self.undo_btn.setEnabled(bool(self._undo))
+        for i, m in enumerate(self.montages):          # show the page it came from
+            if m.label == label and i != self.pages.currentRow():
+                self.pages.blockSignals(True)
+                self.pages.setCurrentRow(i)
+                self.pages.blockSignals(False)
+        self.rebuild(keep_seeds=True)
 
     def _fill_pages(self) -> None:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -438,7 +570,8 @@ class MontageDialog(QDialog):
             return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            self.preview.set_image(pil_to_qimage(self._render_preview(mont, PREVIEW_SCALE)))
+            boxes: list = []
+            self.preview.set_page(pil_to_qimage(self._render_preview(mont, PREVIEW_SCALE, boxes)), boxes)
         finally:
             QApplication.restoreOverrideCursor()
         days = len({m.taken.date() for m in mont.chosen})

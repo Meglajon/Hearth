@@ -67,7 +67,7 @@ original goes to the Recycle Bin first, so it can always be restored.
 
 **Montage…** (bottom bar, or Tools ▾) makes print-ready montages from the photos shown
 in the browser, or from the photos you've selected. Filter first: for example
-**Evenings & weekends**, **Hide copies**, **Hide look-alikes** and **At least 2 MP**.
+**Evenings & weekends**, **Hide copies**, **Hide repeats** and **At least 2 MP**.
 
 * **Calendar**: a cover for the year plus one page per month (13 images), each month
   using photos taken in that month. Or 12 month pages only, one page for a whole
@@ -76,10 +76,16 @@ in the browser, or from the photos you've selected. Filter first: for example
   Go up to hundreds for a mosaic of tiny photos (a spacing of about 0.5 mm suits).
 * Previews are drawn quickly from the saved thumbnails; **Save** then reads every
   original photo so the printed pages are full quality.
-* Photos are spread across different days, copies and look-alike shots are left out,
-  and photos you've marked Keep (K) are used first. **Shuffle** picks again.
+* Photos are spread across different days and copies are left out. Only one photo is
+  used from each moment: shots taken within a few seconds of each other always count as
+  one moment, and so do similar shots of the same scene within two minutes.
+* Photos you've marked Keep (K) are used first and tend to get the big spaces.
+  **Shuffle** picks again and rearranges.
+* **Click a photo in the big preview** to take it off the page; another photo takes its
+  place if there is one. **Put back** undoes it.
 * Pages: A4 or A3, landscape or portrait, or 30 cm square; layout in rows of whole
-  photos or an even grid; spacing, border, background and an optional month title.
+  photos, an even grid, or a **collage** (the default): mixed sizes, every photo
+  keeping its own shape. Spacing, border, background and an optional month title.
 * Saved as high-resolution JPEGs at 300 dpi (A4 is 3508 x 2480 pixels), named
   "2026-01 January.jpg" and so on.
 
@@ -87,7 +93,8 @@ in the browser, or from the photos you've selected. Filter first: for example
 
 **Shape** (landscape/portrait/square), **Quality** (at least 2, 5 or 8 megapixels),
 **Hide possibly blurry**, **Hide copies** (one of each: edited "~2" versions, "(1)" and
-"- Copy" files, identical re-saves) and **Hide look-alikes** (the best of each burst).
+"- Copy" files, identical re-saves) and **Hide repeats** (the best shot of each moment: bursts seconds apart, or retakes
+of the same scene within two minutes).
 
 ### Large folders and backup drives
 

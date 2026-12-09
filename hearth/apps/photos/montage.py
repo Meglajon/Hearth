@@ -86,10 +86,11 @@ def collapse_copies(metas: Sequence[PhotoMeta]) -> List[PhotoMeta]:
     return [m for m in metas if m.path in keep_paths]
 
 
-def collapse_lookalikes(metas: Sequence[PhotoMeta], max_gap_seconds: int = 180) -> List[PhotoMeta]:
-    """One photo from each burst of similar shots taken moments apart (the best one)."""
+def collapse_lookalikes(metas: Sequence[PhotoMeta]) -> List[PhotoMeta]:
+    """One photo from each moment: a burst (shots seconds apart), or retakes of the
+    same scene a minute or two apart. The best one is kept."""
     from .dupes import similar_groups
-    groups = similar_groups(metas, max_distance=LOOKALIKE, window=40, max_gap_seconds=max_gap_seconds)
+    groups = similar_groups(metas)
     drop = set()
     for g in groups:
         best = sorted(g, key=quality)[0]
@@ -110,6 +111,8 @@ def choose(pool: Sequence[PhotoMeta], count: int, seed: int = 0, prefer_keep: bo
     rnd = random.Random(seed)
     photos = [m for m in pool if m.kind == "image" and m.flag != -1 and m.taken is not None]
     photos = collapse_copies(photos)
+    if avoid_similar:
+        photos = collapse_lookalikes(photos)          # one photo per moment
     if not photos or count <= 0:
         return []
     sharp = sorted(m.sharp for m in photos if m.sharp is not None)
@@ -126,7 +129,7 @@ def choose(pool: Sequence[PhotoMeta], count: int, seed: int = 0, prefer_keep: bo
                 hi = mid
         return lo / max(1, len(sharp) - 1)
 
-    jitter = {m.path: rnd.random() for m in photos}
+    jitter = {m.path: random.Random(f"{seed}|{m.path}").random() for m in photos}
 
     def score(m: PhotoMeta) -> float:
         s = 1.2 * sharp_rank(m) + 0.9 * jitter[m.path]
@@ -251,7 +254,7 @@ def _partitions(aspects: Sequence[float], rows: int) -> List[List[int]]:
 
 
 def layout(metas: Sequence[PhotoMeta], width: int, height: int, gap: int,
-           style: str = "justified") -> List[Cell]:
+           style: str = "collage", seed: int = 0) -> List[Cell]:
     """Cells (one per photo, same order) filling a width x height area.
 
     "justified": rows of whole photos at their own shapes, scaled so the page is
@@ -264,6 +267,8 @@ def layout(metas: Sequence[PhotoMeta], width: int, height: int, gap: int,
     aspects = [_aspect(m) for m in metas]
     if style == "grid":
         return _grid(n, aspects, width, height, gap)
+    if style == "collage":
+        return _collage(metas, aspects, width, height, gap, seed)
 
     # Photos go in date order; with only a few, other orders are tried too when they
     # fill the page noticeably better.
@@ -311,6 +316,123 @@ def layout(metas: Sequence[PhotoMeta], width: int, height: int, gap: int,
         y += rh + gap
     # rounding: make each full-width row end exactly at the edge
     _snap_rows(cells, parts, width, x_scale)
+    return cells
+
+
+# ------------------------------------------------------------------ collage (mixed sizes)
+
+def collage_weights(metas: Sequence[PhotoMeta], seed: int = 0) -> List[float]:
+    """How much of the page each photo gets. Varied on purpose: about one in seven
+    photos is a big 'feature' photo, and photos marked Keep are always big. The same
+    photo keeps the same size until you shuffle."""
+    out = []
+    for m in metas:
+        r = random.Random(f"size|{seed}|{m.path}")
+        w = 0.6 + 1.1 * r.random()
+        if r.random() < 0.15:
+            w *= 2.6
+        if m.flag == 1:
+            w = max(w, 1.4) * 2.0
+        out.append(w)
+    return out
+
+
+def _combine(kind: str, a: float, b: float) -> float:
+    """Shape of two boxes put side by side ('v') or one above the other ('h')."""
+    return a + b if kind == "v" else 1.0 / (1.0 / a + 1.0 / b)
+
+
+def _estimate(group: Sequence[float], target: float) -> float:
+    """Roughly what shape a group of photos can be arranged into, aiming for `target`."""
+    if len(group) == 1:
+        return group[0]
+    if len(group) == 2:
+        options = (_combine("v", group[0], group[1]), _combine("h", group[0], group[1]))
+        return min(options, key=lambda r: abs(math.log(r / target)))
+    lo = 1.0 / sum(1.0 / a for a in group) * 1.6     # roughly all in one column ...
+    hi = sum(group) / 1.6                            # ... to all in one row
+    return min(max(target, lo), hi)
+
+
+def _collage(metas, aspects, width, height, gap, seed) -> List[Cell]:
+    """Mixed sizes, every photo keeping its own shape.
+
+    The page is cut in two, then each part in two again, and so on. Where each cut
+    falls is chosen so that some photos end up on their own in a big box and others
+    share in small ones (photos marked Keep get the big ones). Each box then takes
+    exactly the shape of the photos in it, so nothing is cropped beyond the small
+    amount needed to make the whole thing the shape of the page.
+    """
+    n = len(metas)
+    weights = collage_weights(metas, seed)
+    page = round(width / height, 2)        # rounded: the preview and the saved page match
+
+    def build(idx: List[int], target: float):
+        if len(idx) == 1:
+            i = idx[0]
+            return ("leaf", i, aspects[i])
+        ws = [weights[i] for i in idx]
+        total = sum(ws)
+        prefix = [0.0]
+        for v in ws:
+            prefix.append(prefix[-1] + v)
+        mid = min(range(1, len(idx)), key=lambda k: abs(prefix[k] - total / 2))
+        window = max(2, min(10, len(idx) // 3))
+        best = None
+        for k in range(max(1, mid - window), min(len(idx) - 1, mid + window) + 1):
+            f = prefix[k] / total                    # share of the box by weight
+            a, b = [aspects[i] for i in idx[:k]], [aspects[i] for i in idx[k:]]
+            for kind in ("v", "h"):
+                ta, tb = (target * f, target * (1 - f)) if kind == "v" else (target / f, target / (1 - f))
+                ea, eb = _estimate(a, ta), _estimate(b, tb)
+                whole = _combine(kind, ea, eb)
+                # the share of the box each side would really get, against what its
+                # photos' sizes ask for: keeps tiny photos from being squeezed further
+                share = ea / (ea + eb) if kind == "v" else (1 / ea) / (1 / ea + 1 / eb)
+                cost = (abs(math.log(whole / target))
+                        + 0.3 * (abs(math.log(ea / ta)) + abs(math.log(eb / tb)))
+                        + 0.6 * abs(math.log(share / f)))
+                if best is None or cost < best[0]:
+                    best = (cost, k, kind, ta, tb)
+        _c, k, kind, ta, tb = best
+        left, right = build(idx[:k], ta), build(idx[k:], tb)
+        return (kind, left, right, _combine(kind, left[-1], right[-1]))
+
+    tree = build(list(range(n)), page)
+    if n <= 6:                                       # only a few photos: try other orders too
+        for order in itertools.permutations(range(n)):
+            t = build(list(order), page)
+            if abs(math.log(t[-1] / page)) < abs(math.log(tree[-1] / page)) - 0.05:
+                tree = t
+    shape = tree[-1]
+    # Fit the arrangement to the page: stretch it a little (trimming every photo by the
+    # same small amount) or, if it's far off, keep shapes and leave a margin.
+    limit = 1.15 if n > 6 else 1.25
+    w, h = float(width), float(height)
+    if shape > page:                                 # arrangement is wider than the page
+        h = min(height, width / shape * limit)
+    else:
+        w = min(width, height * shape * limit)
+    x0, y0 = (width - w) / 2, (height - h) / 2
+    cells: List[Optional[Cell]] = [None] * n
+
+    def place(node, x: float, y: float, w: float, h: float) -> None:
+        if node[0] == "leaf":
+            i = node[1]
+            cells[i] = Cell(int(round(x)), int(round(y)), max(1, int(round(x + w)) - int(round(x))),
+                            max(1, int(round(y + h)) - int(round(y))))
+            return
+        kind, a, b = node[0], node[1], node[2]
+        if kind == "v":
+            wa = (w - gap) * a[-1] / (a[-1] + b[-1])
+            place(a, x, y, wa, h)
+            place(b, x + wa + gap, y, w - gap - wa, h)
+        else:
+            ha = (h - gap) * (1 / a[-1]) / (1 / a[-1] + 1 / b[-1])
+            place(a, x, y, w, ha)
+            place(b, x, y + ha + gap, w, h - gap - ha)
+
+    place(tree, x0, y0, w, h)
     return cells
 
 
@@ -406,7 +528,8 @@ class MontageSpec:
     margin_mm: float = 5.0
     gap_mm: float = 2.0
     background: str = "White"
-    style: str = "justified"
+    style: str = "collage"                            # collage | justified | grid
+    seed: int = 0                                     # collage sizes change with Shuffle
     title: str = ""                                   # e.g. "January 2026"; empty = none
     scale: float = 1.0                                 # <1 for quick previews
 
@@ -418,6 +541,7 @@ class Montage:
     pool: List[PhotoMeta] = field(default_factory=list)
     chosen: List[PhotoMeta] = field(default_factory=list)
     seed: int = 0
+    excluded: set = field(default_factory=set)          # photos you clicked off this page
 
 
 def _font(size: int):
@@ -448,7 +572,9 @@ def full_loader(target: Tuple[int, int], path: str) -> Image.Image:
 def render(chosen: Sequence[PhotoMeta], spec: MontageSpec,
            loader: Callable[[Tuple[int, int], str], Image.Image] = full_loader,
            progress: Optional[Callable[[int, int], None]] = None,
-           workers: int = 6) -> Image.Image:
+           workers: int = 6, placed: Optional[list] = None) -> Image.Image:
+    """Draw a page. If `placed` is a list, (photo, box on the page) pairs are added to it,
+    so a click on a preview can be matched to the photo under it."""
     pw, ph = page_pixels(spec.page)
     s = spec.scale
     W, H = max(1, int(pw * s)), max(1, int(ph * s))
@@ -466,7 +592,9 @@ def render(chosen: Sequence[PhotoMeta], spec: MontageSpec,
                   font=font, anchor="mm")
         top = margin + band
     area_w, area_h = W - 2 * margin, H - top - margin
-    cells = layout(chosen, area_w, area_h, gap, spec.style)
+    cells = layout(chosen, area_w, area_h, gap, spec.style, spec.seed)
+    if placed is not None:
+        placed.extend((m, (margin + c.x, top + c.y, c.w, c.h)) for m, c in zip(chosen, cells))
 
     def load(i: int) -> Optional[Image.Image]:
         c = cells[i]

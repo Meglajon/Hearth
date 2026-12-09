@@ -793,6 +793,47 @@ def _montage_checks(photos, labels, work, check, pump, wait_for, shot) -> None:
     june2 = {m.title: m for m in dlg.montages}["June 2026"]
     check("shuffle gives a different choice", [x.path for x in june2.chosen] != before
           or len(june2.pool) <= len(before), f"{len(june2.pool)} available")
+    check("collage (mixed sizes) is the default layout", dlg.style.currentData() == "collage",
+          str(dlg.style.currentData()))
+    # point at a photo in the big preview, click it off, put it back
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    victim = None
+    june2 = {m.title: m for m in dlg.montages}["June 2026"]
+    dlg.pages.setCurrentRow(dlg.montages.index(june2))
+    pump(0.3)
+    cv = dlg.preview
+    sizes = sorted(b[2] * b[3] for _m, b in cv.boxes)
+    check("preview knows where each photo is", len(cv.boxes) == len(june2.chosen) and len(cv.boxes) > 0,
+          f"{len(cv.boxes)} boxes")
+    if len(sizes) >= 4:
+        check("collage photos come in different sizes", sizes[-1] > sizes[0] * 1.4,
+              f"smallest {sizes[0]}, largest {sizes[-1]}")
+    if cv.boxes:
+        victim, (bx, by, bw, bh) = cv.boxes[0]
+        ox, oy, f = cv._frame()
+        pos = QPointF(ox + (bx + bw / 2) * f, oy + (by + bh / 2) * f)
+        glob = QPointF(cv.mapToGlobal(pos.toPoint()))
+        for kind in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+            btn = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
+            QApplication.sendEvent(cv, QMouseEvent(kind, pos, glob, btn, btn if kind == QEvent.Type.MouseButtonPress
+                                                   else Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+            pump(0.05)
+        pump(0.3)
+        june3 = {m.title: m for m in dlg.montages}["June 2026"]
+        gone = victim.path not in [x.path for x in june3.chosen]
+        refilled = len(june3.chosen) == min(len(june2.chosen), len(june3.pool) - 1)
+        check("clicking a photo in the preview takes it off", gone and dlg.undo_btn.isEnabled(),
+              f"{victim.name}: gone={gone}, {len(june3.chosen)} left")
+        check("another photo fills its place when there is one", refilled,
+              f"{len(june2.chosen)} -> {len(june3.chosen)} of {len(june3.pool)}")
+        dlg.undo_remove()
+        pump(0.3)
+        june4 = {m.title: m for m in dlg.montages}["June 2026"]
+        check("Put back undoes it", victim.path not in june4.excluded and not dlg.undo_btn.isEnabled())
+        dlg.remove_photo(victim)                  # leave it removed: it mustn't appear in the save
+        pump(0.3)
     shot(dlg, "9_montage.png")
     out = os.path.join(work, "calendar")
     os.makedirs(out)
@@ -807,6 +848,17 @@ def _montage_checks(photos, labels, work, check, pump, wait_for, shot) -> None:
     check("montages saved at print resolution", ok and len(files) == expect
           and size == M.page_pixels("A4 landscape") and dpi and round(dpi[0]) == 300,
           f"{len(files)} files, {size}, {dpi}")
+    if victim is not None:
+        june5 = {m.title: m for m in dlg.montages}["June 2026"]
+        check("a photo you took off stays off when saving", victim.path not in [x.path for x in june5.chosen])
+    # the saved page is laid out the same as the preview
+    jm = {m.title: m for m in dlg.montages}["June 2026"]
+    small, big = [], []
+    M.render(jm.chosen, dlg.spec(jm, 0.26), loader=lambda t, p: _Image.new("RGB", t), placed=small)
+    M.render(jm.chosen, dlg.spec(jm, 1.0), loader=lambda t, p: _Image.new("RGB", t), placed=big)
+    same = all(abs(a[1][0] / 0.26 - b[1][0]) < 40 and abs(a[1][2] / 0.26 - b[1][2]) < 40
+               for a, b in zip(small, big)) and [a[0].path for a in small] == [b[0].path for b in big]
+    check("saved page matches the preview", same and len(small) == len(jm.chosen))
     # a mosaic of tiny photos: quick preview from thumbnails, full quality only on saving
     dlg.mode.setCurrentIndex(dlg.mode.findData("shown"))
     dlg.per_cover.setValue(200)

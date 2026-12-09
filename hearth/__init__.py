@@ -1,4 +1,4 @@
 """Hearth - a personal desktop toolbox made of pluggable sub-apps."""
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 APP_NAME = "Hearth"
