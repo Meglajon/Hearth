@@ -165,6 +165,11 @@ class PhotosWidget(QWidget):
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(120)
         self._refresh_timer.timeout.connect(self._refresh)
+        self._zoom_target = self.delegate.tile
+        self._zoom_timer = QTimer(self)
+        self._zoom_timer.setSingleShot(True)
+        self._zoom_timer.setInterval(30)
+        self._zoom_timer.timeout.connect(self._apply_zoom)
         self._smooth_timer = QTimer(self)
         self._smooth_timer.setSingleShot(True)
         self._smooth_timer.setInterval(170)
@@ -884,7 +889,14 @@ class PhotosWidget(QWidget):
 
     # ================================================================ zoom
     def set_zoom(self, tile: int) -> None:
-        tile = max(TILE_MIN, min(TILE_MAX, int(tile)))
+        """Zoom requests are gathered up, so dragging the slider over a huge library
+        relays the grid out only as often as it can keep up."""
+        self._zoom_target = max(TILE_MIN, min(TILE_MAX, int(tile)))
+        if not self._zoom_timer.isActive():
+            self._zoom_timer.start()
+
+    def _apply_zoom(self) -> None:
+        tile = self._zoom_target
         if tile == self.delegate.tile:
             return
         anchor = self.grid.indexAt(QPoint(self.delegate.tile // 2, self.delegate.tile // 2))
@@ -904,7 +916,7 @@ class PhotosWidget(QWidget):
 
     def _zoom_step(self, direction: int) -> None:
         factor = 1.18 if direction > 0 else 1 / 1.18
-        self.zoom.setValue(int(round(self.delegate.tile * factor)))
+        self.zoom.setValue(int(round(self._zoom_target * factor)))
 
     def _panel_toggled(self, key: str, panel: QWidget, on: bool) -> None:
         panel.setVisible(bool(on))

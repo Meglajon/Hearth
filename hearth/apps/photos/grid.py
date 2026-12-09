@@ -263,7 +263,10 @@ class GridView(QListView):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("grid")
-        self.setViewMode(QListView.ViewMode.IconMode)
+        # List mode laid out left-to-right with wrapping looks the same as icon mode
+        # but lays out large libraries much faster (all cells are the same size).
+        self.setViewMode(QListView.ViewMode.ListMode)
+        self.setFlow(QListView.Flow.LeftToRight)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)
         self.setUniformItemSizes(True)
