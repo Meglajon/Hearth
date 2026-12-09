@@ -1,0 +1,156 @@
+# Hearth
+
+![Hearth](hearth/icon.png)
+
+Home life, kept in one place: a personal desktop toolbox. One window, a sidebar of tools, and each tool is a
+self-contained "sub-app" you can add to over time. It ships with two:
+
+| Tool | What it does |
+|---|---|
+| **Photos** | Very fast photo and video browser with a timestamp "power filter" for clearing out work photos, plus video playback, duplicate finding and photo-book folders. |
+| **Mail** | Read-only Gmail organiser: categories, latest insurance documents, subscriptions and regular bills. |
+
+Everything runs on this computer. Nothing is uploaded anywhere.
+
+## Setting up (once)
+
+**Windows:** double-click **Install Hearth.bat**. It creates a private Python
+environment in this folder, downloads the libraries (about 120 MB), runs a
+self-test, and puts a **Hearth** shortcut on the Desktop.
+
+**Mac / Linux:** `sh install_mac_linux.sh`, then `.venv/bin/python -m hearth`.
+
+Needs Python 3.10 or newer.
+
+## Photos
+
+### Clearing out work photos
+
+1. **Open folder…** and pick the library (e.g. `Desktop\2026`). The first scan reads
+   each photo's details; after that the folder opens instantly.
+2. Click **My working pattern…** once: set your hours and working days, and add
+   any holidays/days off. Photos taken on days off are never treated as work photos.
+3. *(Optional, but it makes the filter much more precise.)* Under **Where**, click
+   **Find my workplace from my photos** - it looks for the spot where your
+   working-hours photos were taken on the most different days and asks you to
+   confirm it (or select a photo taken at work and click **Use selected photo**).
+   Then choose **Where → Taken at work**.
+4. Click **Work hours**. The grid now shows only photos taken in working hours on
+   working days, skipping UK bank holidays and your days off.
+5. Review. **Ctrl+A** then **X** marks everything shown as *Reject*; click any
+   personal photo and press **U** to un-mark it.
+6. **Delete rejected…** moves them to the Recycle Bin. Nothing is deleted before
+   this step, and nothing is ever deleted permanently by Hearth.
+
+A different phone (e.g. your wife's, who doesn't work standard hours) shows up
+under **Camera / phone** - untick it and the filter ignores those photos.
+
+### Videos
+
+Videos show a frame from the video as their thumbnail. Select one and it is ready to
+play in the details panel on the right; open it in the big viewer (Space or
+double-click) and it plays straight away, with Space to pause. **O** still opens it
+in your usual player.
+
+### Large folders and backup drives
+
+The first time a folder is opened, every photo is read once and a thumbnail is made;
+that can take a while on a USB drive. Both are kept, so the next time only new or
+changed files are read. A photo that has already been seen somewhere else (the same
+file name and size, e.g. your Desktop photos copied onto a backup) is recognised and
+not read again, and shares its thumbnail. You can keep browsing while it works: the
+grid stays where you are and keeps your selection as new photos arrive.
+
+### The power filter
+
+All the boxes combine (AND): dates, days of the week, time of day, bank holidays,
+days off, location, type (photos / videos / screenshots / WhatsApp), mark, camera,
+"possibly blurry", and **Invert** to flip the whole thing.
+
+How each file is dated, most reliable first: camera timestamp (EXIF), video
+timestamp, date in the file name, file modified date. A `*` after the date under a
+thumbnail means only the file date was available. **Only trust camera timestamps**
+keeps those out of time-based filters, and a photo whose time of day is unknown
+never matches a time filter.
+
+### Keys
+
+| Key | Does |
+|---|---|
+| X / Delete | mark Reject |
+| K / P | mark Keep |
+| U | clear mark |
+| C | copy to the current photo book |
+| Space / Enter / double-click | big viewer (← → to move, Esc to return) |
+| O | open in the default app |
+| Ctrl + wheel, Ctrl + / Ctrl - | thumbnail size |
+| Space (in the viewer, on a video) | play / pause |
+| Ctrl+A, Shift+click, Ctrl+click | select |
+
+### Photo books
+
+**New ▾ → New photo book…** creates a folder. Select photos and press **C** (or
+**Copy selected → book**) to *copy* them there; originals stay put. Copies are named
+by date taken so they sort in order in photo-book software. A blue **B** badge marks
+photos already in the current book, and **Book → Not in this photo book** hides them.
+
+### Also in Tools ▾
+
+* **Find identical copies** - byte-for-byte duplicates; one click rejects the spares.
+* **Find similar shots** - bursts and retakes taken moments apart, sharpest first.
+* **Select everything from the same day**.
+
+## Mail
+
+1. **Connect to Gmail…** - enter your address and a Gmail *app password* (the
+   dialog explains how to create one; it takes two minutes). Hearth opens the
+   mailbox **read-only**: it cannot send, change or delete email.
+2. It downloads headers (sender, subject, date) for the period you choose, then the
+   opening text of insurance, subscription and bill emails so it can find amounts
+   and renewal dates. Later syncs only fetch what's new.
+3. Use the list on the left:
+   * **Insurance documents** - the latest document email from each insurer, with
+     attachments one click away (**Save attachments…**).
+   * **Subscriptions** - what you appear to be paying for regularly, how often, the
+     last amount, and an estimated yearly total. Includes services it doesn't know
+     by name but which send receipts on a regular beat.
+   * **Regular bills**, **With attachments**, and a category for everything else
+     (Church, School, Travel, Car, Health, Tax, Shopping…).
+4. Teach it: right-click an email → **Always file this sender under…**, or
+   **Categories ▾** to add your own category or extra keywords. Everything already
+   downloaded is re-filed immediately.
+
+Amounts and renewal dates are read from email text, so treat them as pointers to
+check, not as exact figures.
+
+## Adding your own tool
+
+Copy `hearth/apps/_template`, rename the folder, edit the few lines at the top,
+and restart. It appears in the sidebar. Each tool gets its own settings and data
+folder, and a crash in one tool doesn't stop the others. The template file explains
+the rest.
+
+```
+hearth/
+  app.py            the shell: window, sidebar, loads the tools
+  core/             shared plumbing (settings, paths, theme, the SubApp contract)
+  apps/
+    home/           front page
+    photos/         meta.py filters.py dupes.py ops.py   <- logic, no GUI, unit-tested
+                    grid.py panels.py thumbs.py view.py  <- screens
+    mail/           classify.py rules.py imap_client.py sync.py store.py / view.py
+    _template/      starting point for a new tool
+tests/              run with:  .venv\Scripts\python -m pytest tests
+```
+
+Drop-down lists, date/time boxes and sliders ignore the mouse wheel until you click
+into them, so scrolling a panel never changes a setting by accident.
+
+## Where things are kept
+
+* Settings, the photo catalogue, thumbnails, downloaded mail headers and the log:
+  `%APPDATA%\Hearth` (Windows) or `~/Library/Application Support/Hearth` (Mac).
+  Deleting that folder resets Hearth; your photos and email are not in it.
+* The Gmail app password: Windows Credential Manager (only if you tick "Remember").
+* **Run self-test.bat** re-checks the program against a built-in fake library and
+  mailbox, and writes a report and screenshots to `selftest_output`.
