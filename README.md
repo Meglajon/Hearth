@@ -105,6 +105,15 @@ other photo shown in the browser becomes a tiny tile, placed where its colours m
   in the preview to stop using that photo; **Shuffle** rearranges.
 * Space between photos of 0 mm looks best. Saved at 300 dpi like the other montages.
 
+### Filtering tips
+
+* While any filter is on, a bar above the photos says what's filtered and how many are
+  shown, with its own **Clear all filters** button. Clearing also puts the dates back to
+  the whole library.
+* Just change a date (or time) to filter by it: the "Between dates" box ticks itself.
+* If the window ever freezes for more than a few seconds, Hearth writes what it was doing
+  into `%APPDATA%\Hearth\hearth.log`, so it can be tracked down.
+
 ### More filters
 
 **Shape** (landscape/portrait/square), **Quality** (at least 2, 5 or 8 megapixels),

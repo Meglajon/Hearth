@@ -193,12 +193,18 @@ def _run(work: str, out: str) -> int:
     check("folder scanned", ok, f"{len(photos.items)} of {total_files} files")
     ok = wait_for(lambda: photos.thumbs.pending_count() == 0, 90)
     images = [m for m in photos.items.values() if m.kind == "image"]
-    have = sum(1 for m in images if photos.thumbs.peek(m.path) is not None)
+    from .apps.photos import imaging as _imaging
+    # made in the background and saved on disk (only what's on screen is kept in memory)
+    have = sum(1 for m in images if photos.thumbs.peek(m.path) is not None
+               or _imaging.find_cached(photos.thumbs.cache_dir, m.path, m.size, m.mtime) is not None)
     check("thumbnails generated", ok and have == len(images), f"{have} of {len(images)}")
     from .apps.photos.video import VIDEO_OK
     check("video playback available", VIDEO_OK,
           "" if VIDEO_OK else "Qt multimedia add-on missing - run the installer again")
     if VIDEO_OK:
+        clip_meta = photos.items.get(clip)
+        if clip_meta is not None:
+            photos.thumbs.get(clip_meta)              # as if scrolled into view
         wait_for(lambda: photos.thumbs.peek(clip) is not None or photos.thumbs.failed(clip), 30)
         img = photos.thumbs.peek(clip)
         check("video thumbnail made from the video itself", img is not None and img.width() > 50,
@@ -273,6 +279,33 @@ def _run(work: str, out: str) -> int:
     pump(0.3)
     check("quick-filter button goes dark when its settings are changed by hand",
           not f.weekend_btn.isChecked())
+    # dates: changing one switches the date filter on; Clear puts everything back
+    from PySide6.QtCore import QDate as _QDate
+    f.clear()
+    pump(0.4)
+    span = (f.date_from.date(), f.date_to.date())
+    bar_hidden = not photos.filter_bar.isVisible()
+    f.date_from.setDate(_QDate(2026, 6, 1))
+    f.date_to.setDate(_QDate(2026, 6, 30))
+    pump(0.4)
+    june = [m for m in photos.model.items]
+    check("changing a date switches the date filter on and filters",
+          f.use_dates.isChecked() and june and all(m.taken and m.taken.month == 6 for m in june)
+          and len(june) < all_count and photos.filter_bar.isVisible() and bar_hidden,
+          f"{len(june)} shown, bar {photos.filter_bar.isVisible()}")
+    photos.filter_bar_clear.click()
+    pump(0.4)
+    check("Clear all filters (bar above the grid) resets the dates too",
+          not f.use_dates.isChecked() and (f.date_from.date(), f.date_to.date()) == span
+          and len(photos.model.items) == all_count and not photos.filter_bar.isVisible(),
+          f"{f.date_from.date().toString()}–{f.date_to.date().toString()}, {len(photos.model.items)}")
+    from .core import stallwatch as _sw
+    sw = _sw.install(QApplication.instance())
+    before = sw.stalls
+    time.sleep(3.8)                              # pretend the window froze
+    pump(1.2)
+    check("a frozen window is noticed and written to the log", sw.stalls == before + 1,
+          f"{sw.stalls - before}")
     f.clear_btn.click()
     pump(0.4)
 

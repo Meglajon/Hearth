@@ -23,7 +23,7 @@ from . import APP_NAME, __version__
 from .core.paths import data_dir
 from .core.settings import Settings
 from .core.subapp import SubApp, discover
-from .core import wheelguard
+from .core import stallwatch, wheelguard
 from .core.theme import apply_theme
 
 log = logging.getLogger("hearth")
@@ -214,6 +214,7 @@ def create_app(argv: Optional[List[str]] = None) -> QApplication:
             pass
     apply_theme(app)
     wheelguard.install(app)
+    stallwatch.install(app)
     return app
 
 

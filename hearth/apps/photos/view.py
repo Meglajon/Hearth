@@ -351,6 +351,21 @@ class PhotosWidget(QWidget):
         split.setSizes([300, 1000, 250])
         self.filter.setVisible(self.show_filters.isChecked())
         info.setVisible(self.show_details.isChecked())
+        # a bar that only shows while a filter is on, so it's always obvious - and quick
+        # to undo - why photos are missing
+        self.filter_bar = QWidget()
+        self.filter_bar.setObjectName("filterBar")
+        self.filter_bar.setStyleSheet("#filterBar { background: #3a3220; border-radius: 4px; }")
+        fb = QHBoxLayout(self.filter_bar)
+        fb.setContentsMargins(10, 3, 4, 3)
+        self.filter_bar_label = QLabel("")
+        self.filter_bar_label.setStyleSheet("color: #f0d9a0;")
+        self.filter_bar_clear = QPushButton("Clear all filters")
+        self.filter_bar_clear.clicked.connect(lambda *_: self.filter.clear())
+        fb.addWidget(self.filter_bar_label, 1)
+        fb.addWidget(self.filter_bar_clear)
+        self.filter_bar.setVisible(False)
+        col.addWidget(self.filter_bar)
         col.addWidget(split, 1)
 
         # ---- status line + action bar
@@ -762,6 +777,13 @@ class PhotosWidget(QWidget):
         if rejected:
             parts.append(f"{len(rejected):,} marked Reject ({human_size(sum(m.size for m in rejected))})")
         self.count_label.setText("     ·     ".join(parts))
+        desc = self.filter.describe() if self.groups is None else ""
+        text = self.search.text().strip()
+        if text:
+            desc = f"{desc}, matching '{text}'" if desc else f"matching '{text}'"
+        self.filter_bar.setVisible(bool(desc))
+        if desc:
+            self.filter_bar_label.setText(f"Filtered - {shown:,} of {total:,} shown: {desc}")
         self.delete_btn.setText(f"Delete rejected ({len(rejected):,})…" if rejected
                                 else "Delete rejected…")
         self.delete_btn.setEnabled(bool(rejected))

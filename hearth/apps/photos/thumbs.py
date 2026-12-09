@@ -22,6 +22,7 @@ from .video import VIDEO_OK, VideoThumbnailer, save_frame
 
 MEMORY_LIMIT = 700 * 1024 * 1024       # bytes of decoded thumbnails kept in RAM
 PRIORITY_BACKGROUND = 0
+BACKGROUND_THREADS = 3
 PRIORITY_PREVIEW = 2_000_000_000
 
 
@@ -95,8 +96,13 @@ class ThumbStore(QObject):
         self.signals = _Signals()
         self.signals.thumb.connect(self._on_thumb)
         self.signals.preview.connect(self._on_preview)
-        self.pool = QThreadPool(self)
-        self.pool.setMaxThreadCount(max(2, min(8, (os.cpu_count() or 4) - 1)))
+        self.pool = QThreadPool(self)              # what's on screen: always has threads free
+        self.pool.setMaxThreadCount(max(2, min(6, (os.cpu_count() or 4) - 1)))
+        # Making thumbnails for a whole drive in the background: a few threads of its own,
+        # so it never holds up what you're looking at (and a hard drive isn't made to seek
+        # between a dozen files at once).
+        self.bg_pool = QThreadPool(self)
+        self.bg_pool.setMaxThreadCount(BACKGROUND_THREADS)
         self._cache: "OrderedDict[str, QImage]" = OrderedDict()
         self._bytes = 0
         self._pending: Dict[str, int] = {}     # path -> highest priority queued
@@ -137,15 +143,23 @@ class ThumbStore(QObject):
             return                            # already queued at least as urgently
         self._pending[meta.path] = priority
         job = _ThumbJob(self, meta.path, meta.size, meta.mtime, analyse=meta.sharp is None)
-        self.pool.start(job, priority)
+        if urgent:
+            self.pool.start(job, priority)
+        else:
+            self.bg_pool.start(job)
 
     def _request_video(self, meta: PhotoMeta, urgent: bool) -> None:
         if self.videos is None or meta.path in self._pending:
-            if urgent and self.videos is not None and meta.path in self.videos.queued:
-                self.videos.add(meta.path, urgent=True)
+            if urgent and self.videos is not None and meta.path in self._pending:
+                self._tick += 1
+                self._pending[meta.path] = self._tick      # wanted on screen: keep it in memory
+                if meta.path in self.videos.queued:
+                    self.videos.add(meta.path, urgent=True)
             return
         cached = imaging.find_cached(self.cache_dir, meta.path, meta.size, meta.mtime)
-        self._pending[meta.path] = PRIORITY_BACKGROUND
+        if urgent:
+            self._tick += 1
+        self._pending[meta.path] = self._tick if urgent else PRIORITY_BACKGROUND
         if cached is not None:
             self._tick += 1
             self.pool.start(_ThumbJob(self, meta.path, meta.size, meta.mtime, analyse=False),
@@ -184,7 +198,9 @@ class ThumbStore(QObject):
         self.closing = True
         if self.videos is not None:
             self.videos.shutdown()
+        self.bg_pool.clear()
         self.pool.clear()
+        self.bg_pool.waitForDone(4000)
         self.pool.waitForDone(4000)
 
     # ---- internals
@@ -192,9 +208,12 @@ class ThumbStore(QObject):
         self.preview_ready.emit(path, image)
 
     def _on_thumb(self, path: str, image: QImage, analysis) -> None:
-        self._pending.pop(path, None)
+        queued = self._pending.pop(path, None)
         if image.isNull():
             self._failed.add(path)
+        elif queued == PRIORITY_BACKGROUND and path not in self._cache:
+            pass        # made in the background for later: it's saved on disk, and keeping it
+                        # in memory would push out the thumbnails you're looking at
         else:
             if path not in self._cache:
                 self._bytes += image.sizeInBytes()

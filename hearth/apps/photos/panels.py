@@ -268,7 +268,8 @@ class FilterPanel(QScrollArea):
         for d in (self.date_from, self.date_to):
             d.setCalendarPopup(True)
             d.setDisplayFormat("dd MMM yyyy")
-            d.setEnabled(False)
+            d.setKeyboardTracking(False)    # typing a year: filter once it's finished, not per digit
+            d.setToolTip("Changing a date switches 'Between dates' on")
         drow.addWidget(self.date_from)
         drow.addWidget(QLabel("to"))
         drow.addWidget(self.date_to)
@@ -296,7 +297,8 @@ class FilterPanel(QScrollArea):
         self.time_to = QTimeEdit(QTime(17, 0))
         for t in (self.time_from, self.time_to):
             t.setDisplayFormat("HH:mm")
-            t.setEnabled(False)
+            t.setKeyboardTracking(False)
+            t.setToolTip("Changing a time switches 'Between times of day' on")
         trow.addWidget(self.time_from)
         trow.addWidget(QLabel("to"))
         trow.addWidget(self.time_to)
@@ -400,8 +402,12 @@ class FilterPanel(QScrollArea):
         col.addStretch(1)
 
         # ---- wiring
-        self.use_dates.toggled.connect(self._enable_inputs)
-        self.use_time.toggled.connect(self._enable_inputs)
+        # changing a date or time turns its filter on (the boxes were greyed out before,
+        # which made it look as if dates couldn't be changed)
+        for d in (self.date_from, self.date_to):
+            d.dateChanged.connect(lambda *_: self._switch_on(self.use_dates))
+        for t in (self.time_from, self.time_to):
+            t.timeChanged.connect(lambda *_: self._switch_on(self.use_time))
         for sig in (self.use_dates.toggled, self.use_time.toggled, self.skip_bank.toggled,
                     self.skip_off.toggled, self.trusted.toggled, self.blurry.toggled,
                     self.hide_blurry.toggled, self.hide_copies.toggled, self.hide_similar.toggled,
@@ -441,11 +447,14 @@ class FilterPanel(QScrollArea):
     def is_filtered(self) -> bool:
         return bool(self.describe())
 
+    def _switch_on(self, box) -> None:
+        if not self._quiet and not box.isChecked():
+            self._quiet = True                  # one refresh, from the date change itself
+            box.setChecked(True)
+            self._quiet = False
+
     def _enable_inputs(self, *_args) -> None:
-        self.date_from.setEnabled(self.use_dates.isChecked())
-        self.date_to.setEnabled(self.use_dates.isChecked())
-        self.time_from.setEnabled(self.use_time.isChecked())
-        self.time_to.setEnabled(self.use_time.isChecked())
+        pass                                    # the boxes stay usable; see _switch_on
 
     def _radius_changed(self, value: int) -> None:
         self.pattern.radius = int(value)
@@ -468,6 +477,8 @@ class FilterPanel(QScrollArea):
 
     def set_date_span(self, first: Optional[date], last: Optional[date]) -> None:
         """Default the date boxes to the span of the library (only while unused)."""
+        if first and last:
+            self._span = (first, last)
         if self.use_dates.isChecked() or not first or not last:
             return
         self._quiet = True
@@ -513,6 +524,13 @@ class FilterPanel(QScrollArea):
                 combo.setCurrentIndex(0)
             for i in range(self.cameras.count()):
                 self.cameras.item(i).setCheckState(Qt.CheckState.Checked)
+            span = getattr(self, "_span", None)     # dates back to the whole library
+            if span:
+                self.date_from.setDate(qdate(span[0]))
+                self.date_to.setDate(qdate(span[1]))
+            p = self.pattern
+            self.time_from.setTime(QTime(p.start.hour, p.start.minute))
+            self.time_to.setTime(QTime(p.end.hour, p.end.minute))
         self._set(go)
         self.cleared.emit()
 
@@ -602,6 +620,12 @@ class FilterPanel(QScrollArea):
             parts.append(f"{self.time_from.time().toString('HH:mm')}–{self.time_to.time().toString('HH:mm')}")
         if self.use_dates.isChecked():
             parts.append(f"{self.date_from.date().toString('d MMM yy')}–{self.date_to.date().toString('d MMM yy')}")
+        if self.skip_bank.isChecked():
+            parts.append("no bank holidays")
+        if self.skip_off.isChecked():
+            parts.append("no days off")
+        if self.trusted.isChecked():
+            parts.append("camera dates only")
         if self.place.currentIndex():
             parts.append(self.place.currentText().lower())
         if self.kind.currentIndex():
@@ -619,7 +643,13 @@ class FilterPanel(QScrollArea):
         if self.hide_copies.isChecked():
             parts.append("no copies")
         if self.hide_similar.isChecked():
-            parts.append("no look-alikes")
+            parts.append("no repeats")
+        if self.book.currentIndex():
+            parts.append(self.book.currentText().lower())
+        off = sum(1 for i in range(self.cameras.count())
+                  if self.cameras.item(i).checkState() != Qt.CheckState.Checked)
+        if off:
+            parts.append(f"{off} camera{'s' if off != 1 else ''} hidden")
         text = ", ".join(parts)
         if self.invert.isChecked():
             text = f"NOT ({text})" if text else "inverted"
