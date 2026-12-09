@@ -20,13 +20,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ...core.paths import pictures_dir
-from . import dupes, filters, ops
+from . import dupes, edit, filters, imaging, ops
 from .catalog import Catalog
 from .filters import distance_m
 from .grid import TILE_DEFAULT, TILE_MAX, TILE_MIN, GridView, PhotoDelegate, PhotoModel
 from .meta import PhotoMeta, iter_media, read_meta
 from .panels import FilterPanel, ImageCanvas, Viewer, WorkPattern, WorkPatternDialog
-from .thumbs import ThumbStore
+from .straighten import StraightenDialog
+from .thumbs import ThumbStore, pil_to_qimage
 from .video import VIDEO_OK, VideoPlayer
 
 log = logging.getLogger("hearth.photos")
@@ -38,6 +39,7 @@ Arrow keys - move &nbsp;·&nbsp; Shift+arrows / Shift+click - select a range &nb
 Ctrl+A - select everything shown<br>
 <b>X</b> or Delete - mark Reject &nbsp;·&nbsp; <b>K</b> or P - mark Keep &nbsp;·&nbsp; <b>U</b> - clear the mark<br>
 <b>C</b> - copy to the current photo book<br>
+<b>R</b> / <b>L</b> - rotate right / left (lossless for phone photos) &nbsp;·&nbsp; <b>S</b> - straighten…<br>
 Space, Enter or double-click - open the big viewer &nbsp;·&nbsp; <b>O</b> - open in your default app<br>
 Ctrl + mouse wheel, or Ctrl + / Ctrl - &nbsp;- change thumbnail size<br><br>
 <b>In the big viewer</b><br>
@@ -435,6 +437,7 @@ class PhotosWidget(QWidget):
         self.filter.edit_pattern.connect(self.edit_pattern)
         self.filter.set_place.connect(self.set_place_from_selected)
         self.filter.detect_place.connect(lambda *_: self.detect_work_place())
+        self.filter.cleared.connect(lambda *_: self.search.clear())
         self.filter.show_place.connect(lambda *_: self.show_work_place())
 
         self.grid.key_action.connect(self._grid_action)
@@ -916,6 +919,10 @@ class PhotosWidget(QWidget):
             self.open_viewer()
         elif action == "external":
             self.open_external()
+        elif action in ("rotate_cw", "rotate_ccw"):
+            self.rotate_selected(action == "rotate_cw")
+        elif action == "straighten":
+            self.straighten_current()
 
     def _set_flags(self, metas: List[PhotoMeta], flag: int) -> None:
         for m in metas:
@@ -979,6 +986,96 @@ class PhotosWidget(QWidget):
                 selection.select(idx, idx)
         sel.select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         self.ctx.set_status(f"Selected everything shown from {day.strftime('%A %d %B %Y')}.")
+
+    # ================================================================ rotate & straighten
+    def _after_edit(self, m: PhotoMeta) -> None:
+        """A photo's file has changed: re-read it and redraw its thumbnail."""
+        for cp in (imaging.thumb_cache_path(self.thumbs.cache_dir, m.path, m.size, m.mtime),
+                   imaging.legacy_cache_path(self.thumbs.cache_dir, m.path, m.size, m.mtime)):
+            try:
+                cp.unlink()
+            except OSError:
+                pass
+        self.thumbs.forget(m.path)
+        self.delegate.drop(m.path)
+        fresh = read_meta(m.path)
+        flag = m.flag
+        for field in ("size", "mtime", "taken", "date_source", "time_known", "width", "height",
+                      "make", "model", "lat", "lon", "kind", "origin"):
+            setattr(m, field, getattr(fresh, field))
+        m.flag, m.sharp, m.dhash = flag, None, None
+        self.catalog.upsert_many([m])
+        self._repaint(m.path)
+
+    def _rotate(self, metas: List[PhotoMeta], clockwise: bool) -> bool:
+        photos = [m for m in metas if m.kind == "image"]
+        if not photos:
+            self.ctx.set_status("Videos can't be rotated here - only photos.")
+            return False
+        failed: List[Tuple[str, str]] = []
+        redrawn = 0
+
+        def step(chunk: List[PhotoMeta]) -> None:
+            nonlocal redrawn
+            for m in chunk:
+                try:
+                    if edit.rotate(m.path, clockwise) == "redrawn":
+                        redrawn += 1
+                    self._after_edit(m)
+                except (edit.EditError, OSError) as e:
+                    failed.append((m.name, str(e)))
+
+        run_chunked(self, f"Rotating {len(photos):,} photos…", photos, step, chunk=4)
+        done = len(photos) - len(failed)
+        way = "right" if clockwise else "left"
+        msg = f"{done:,} photo{'s' if done != 1 else ''} rotated {way}."
+        if redrawn:
+            msg += f" {redrawn} had to be saved again (the originals are in the Recycle Bin)."
+        self.ctx.set_status(msg)
+        if failed:
+            QMessageBox.warning(self, "Rotate", "Some photos couldn't be rotated:\n" +
+                                "\n".join(f"{n}: {e}" for n, e in failed[:8]))
+        self._update_info()
+        return done > 0
+
+    def rotate_selected(self, clockwise: bool = True) -> None:
+        metas = self._selected()
+        if not metas:
+            self.ctx.set_status("Select one or more photos first.")
+            return
+        self._rotate(metas, clockwise)
+
+    def straighten_current(self, m: Optional[PhotoMeta] = None, angle: Optional[float] = None) -> bool:
+        """Open the Straighten window for one photo (or apply `angle` directly)."""
+        m = m or self._current()
+        if m is None:
+            self.ctx.set_status("Select a photo first.")
+            return False
+        if m.kind != "image":
+            self.ctx.set_status("Only photos can be straightened, not videos.")
+            return False
+        if angle is None:
+            try:
+                preview = pil_to_qimage(imaging.load_scaled(m.path, 1600))
+            except Exception as e:
+                QMessageBox.warning(self, "Straighten", f"Couldn't open {m.name}: {e}")
+                return False
+            dlg = StraightenDialog(preview, m.name, self)
+            if not dlg.exec():
+                return False
+            angle = dlg.angle()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            where = edit.straighten(m.path, angle)
+            self._after_edit(m)
+        except (edit.EditError, OSError) as e:
+            QMessageBox.warning(self, "Straighten", f"Couldn't straighten {m.name}:\n{e}")
+            return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.ctx.set_status(f"{m.name} straightened by {angle:+.1f}°. The original is in {where}.")
+        self._update_info()
+        return True
 
     # ================================================================ deleting
     def release_videos(self) -> None:
@@ -1341,6 +1438,13 @@ class PhotosWidget(QWidget):
             self.copy_to_book([m])
             self._show_in_viewer()
             self.viewer.setFocus()
+        elif action in ("rotate_cw", "rotate_ccw"):
+            if m.kind == "image" and self._rotate([m], action == "rotate_cw"):
+                self._show_in_viewer()
+        elif action == "straighten":
+            if self.straighten_current(m):
+                self._show_in_viewer()
+            self.viewer.setFocus()
         elif action == "external":
             if self.viewer.player is not None and self.viewer.player.is_playing():
                 self.viewer.player.toggle()
@@ -1375,6 +1479,10 @@ class PhotosWidget(QWidget):
         _menu_item(menu, "Clear mark", lambda *_: self.mark(0))
         menu.addSeparator()
         _menu_item(menu, "Copy to photo book", lambda *_: self.copy_to_book())
+        menu.addSeparator()
+        _menu_item(menu, "Rotate right (R)", lambda *_: self.rotate_selected(True))
+        _menu_item(menu, "Rotate left (L)", lambda *_: self.rotate_selected(False))
+        _menu_item(menu, "Straighten… (S)", lambda *_: self.straighten_current())
         _menu_item(menu, "Move to…", lambda *_: self.move_selected())
         menu.addSeparator()
         _menu_item(menu, "Select everything from the same day", lambda *_: self.select_same_day())

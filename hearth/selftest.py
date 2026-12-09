@@ -152,6 +152,13 @@ def _run(work: str, out: str) -> int:
     clip = os.path.join(lib, "VID_20260311_130500.mp4")
     shutil.copy2(clip_src, clip)
     total_files = len(labels) + 61
+    tagged = os.path.join(lib, "PXL_extra_010.jpg")      # like a phone photo: has an Orientation tag
+    from PIL import Image as _Image
+    with _Image.open(tagged) as _src:
+        _exif = _src.getexif()
+        _exif[0x0112] = 1
+        _src.load()
+        _src.save(tagged, "JPEG", quality=90, exif=_exif.tobytes())
 
     settings = Settings(data_dir() / "settings.json")
     settings.set("shell.maximized", False)
@@ -234,6 +241,37 @@ def _run(work: str, out: str) -> int:
     photos.filter.clear()
     pump(0.4)
     check("clear filters", len(photos.model.items) == total_files - 1, str(len(photos.model.items)))
+
+    # the real buttons, as clicked by hand
+    f = photos.filter
+    all_count = len(photos.model.items)
+    photos.search.setText("img")
+    f.work_btn.click()
+    pump(0.4)
+    lit = f.work_btn.isChecked() and not f.weekend_btn.isChecked()
+    filtered = len(photos.model.items) < all_count
+    f.clear_btn.click()
+    pump(0.4)
+    check("Clear all filters button turns Work hours off and shows everything",
+          lit and filtered and not f.work_btn.isChecked() and photos.search.text() == ""
+          and len(photos.model.items) == all_count and f.describe() == "",
+          f"lit {lit}, after clear {len(photos.model.items)} of {all_count}, '{f.describe()}'")
+    f.work_btn.click()
+    pump(0.3)
+    f.work_btn.click()                          # clicking it again turns it off
+    pump(0.4)
+    f.weekend_btn.click()
+    pump(0.4)
+    evenings = len(photos.model.items)
+    check("Work hours button toggles off; Evenings button lights on its own",
+          not f.work_btn.isChecked() and f.weekend_btn.isChecked() and 0 < evenings < all_count,
+          f"{evenings} shown")
+    f.time_to.setTime(f.time_to.time().addSecs(3600))    # any change by hand: no longer the preset
+    pump(0.3)
+    check("quick-filter button goes dark when its settings are changed by hand",
+          not f.weekend_btn.isChecked())
+    f.clear_btn.click()
+    pump(0.4)
 
     # location filter
     work_photo = photos.items.get(labels["work_tue"]) or photos.items.get(labels["work_wed"])
@@ -424,6 +462,9 @@ def _run(work: str, out: str) -> int:
     check("workplace detection declines when unsure", guess is None, str(guess))
     photos.filter.clear()
     pump(0.3)
+
+    # ------------------------------------------------------------ rotate and straighten
+    _edit_checks(photos, tagged, work, check, pump, wait_for, shot, window)
 
     # ------------------------------------------------------------ video playback
     if VIDEO_OK and clip in photos.items:
@@ -689,6 +730,54 @@ def _mail_checks(mail, window, check, pump, shot) -> None:
     pump(0.3)
     check("mail: show marketing", choose("all") == len(msgs), str(mail.proxy.rowCount()))
     shot(window, "8_mail_all.png")
+
+
+def _edit_checks(photos, tagged, work, check, pump, wait_for, shot, window) -> None:
+    from .apps.photos import ops as ops_mod
+    from .apps.photos.straighten import StraightenDialog
+    from .apps.photos.thumbs import pil_to_qimage
+    from .apps.photos.imaging import load_scaled
+
+    photos.filter.clear()
+    pump(0.3)
+    m = photos.items[tagged]
+    before = open(tagged, "rb").read()
+    w0, h0 = m.width, m.height
+    photos.grid.setCurrentIndex(photos.model.index(photos.model.row_of(tagged), 0))
+    pump(0.1)
+    photos._grid_action("rotate_cw")
+    wait_for(lambda: photos.thumbs.peek(tagged) is not None, 15)
+    thumb = photos.thumbs.peek(tagged)
+    check("R rotates a photo right, losslessly", (m.width, m.height) == (h0, w0)
+          and os.path.getsize(tagged) == len(before) and thumb is not None
+          and thumb.width() < thumb.height(),
+          f"{w0}x{h0} -> {m.width}x{m.height}, thumb {thumb.width() if thumb else 0}x{thumb.height() if thumb else 0}")
+    photos._grid_action("rotate_ccw")
+    pump(0.2)
+    check("L turns it back exactly", open(tagged, "rb").read() == before and (m.width, m.height) == (w0, h0))
+
+    dlg = StraightenDialog(pil_to_qimage(load_scaled(tagged, 1600)), m.name, photos)
+    dlg.show()
+    dlg.spin.setValue(4.5)
+    pump(0.3)
+    shot(dlg, "5c_straighten.png")
+    ok = dlg.angle() == 4.5 and dlg.save_btn.isEnabled() and dlg.slider.value() == 45
+    dlg.close()
+    check("straighten window", ok, f"angle {dlg.angle()}")
+
+    keep_bin = ops_mod._send2trash
+    ops_mod._send2trash = None                  # self-test: keep the original in the test folder
+    try:
+        done = photos.straighten_current(m, angle=4.5)
+    finally:
+        ops_mod._send2trash = keep_bin
+    pump(0.3)
+    kept = [os.path.join(d, f) for d, _, fs in os.walk(os.path.dirname(tagged)) for f in fs
+            if "before edit" in f]
+    check("straighten saves the photo and keeps the original", done and m.width < w0
+          and m.taken is not None and m.date_source == "exif" and len(kept) == 1
+          and open(kept[0], "rb").read() == before,
+          f"{w0} -> {m.width} px wide, original kept: {len(kept)}")
 
 
 def _video_checks(photos, clip, check, pump, wait_for, shot, window) -> None:

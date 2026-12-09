@@ -350,3 +350,90 @@ def test_copies_share_details_and_thumbnails(lib, tmp_path):
     _im, cached = imaging.get_thumb(cache, copy, os.path.getsize(copy), os.path.getmtime(copy))
     assert cached                                                # no need to read the copy at all
     cat.close()
+
+
+# ---------------------------------------------------------------- rotate and straighten
+
+def _pixels(im):
+    return im.tobytes()
+
+
+def test_rotation_table_matches_pillow():
+    from PIL import Image
+    from hearth.apps.photos.edit import ANTICLOCKWISE, CLOCKWISE
+    t = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
+         4: Image.Transpose.FLIP_TOP_BOTTOM, 5: Image.Transpose.TRANSPOSE,
+         6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE, 8: Image.Transpose.ROTATE_90}
+    s = Image.frombytes("L", (3, 2), bytes([1, 2, 3, 4, 5, 6]))
+    show = lambda o: s if o == 1 else s.transpose(t[o])     # noqa: E731
+    for o in range(1, 9):
+        assert _pixels(show(CLOCKWISE[o])) == _pixels(show(o).transpose(Image.Transpose.ROTATE_270))
+        assert ANTICLOCKWISE[CLOCKWISE[o]] == o
+
+
+def test_quarter_turns_are_lossless_and_reversible(lib, tmp_path):
+    from PIL import Image, ImageOps
+    from hearth.apps.photos import edit
+    _, labels, _ = lib
+    p = str(tmp_path / "turn.jpg")
+    with Image.open(labels["work_tue"]) as src:              # phone photos carry an Orientation tag
+        exif = src.getexif()
+        exif[0x0112] = 1
+        src.save(p, "JPEG", quality=90, exif=exif.tobytes())
+    original_bytes = open(p, "rb").read()
+    with Image.open(p) as im:
+        upright = ImageOps.exif_transpose(im).copy()
+    assert edit.rotate(p, clockwise=True) == "lossless"
+    assert os.path.getsize(p) == len(original_bytes)
+    with Image.open(p) as im:
+        shown = ImageOps.exif_transpose(im)
+        assert shown.size == (upright.height, upright.width)
+        assert _pixels(shown) == _pixels(upright.transpose(Image.Transpose.ROTATE_270))
+    m = read_meta(p)
+    assert (m.width, m.height) == (480, 640) and m.taken == datetime(2026, 3, 10, 10, 30)
+    assert edit.rotate(p, clockwise=False) == "lossless"
+    assert open(p, "rb").read() == original_bytes                 # exactly as it was
+
+
+def test_rotate_without_orientation_tag_and_png(lib, tmp_path):
+    import shutil
+    from PIL import Image
+    from hearth.apps.photos import edit
+    _, labels, _ = lib
+    png = str(tmp_path / "shot.png")
+    shutil.copy(labels["screenshot"], png)
+    assert edit.rotate(png, clockwise=True) == "redrawn"
+    with Image.open(png) as im:
+        assert im.size == (480, 640)
+    plain = str(tmp_path / "plain.jpg")
+    Image.new("RGB", (60, 40), (200, 10, 10)).save(plain, quality=90)
+    assert edit.rotate(plain, clockwise=False) == "redrawn"
+    with Image.open(plain) as im:
+        assert im.size == (40, 60)
+    try:
+        edit.rotate(str(tmp_path / "clip.mp4"))
+        raise AssertionError("videos must be refused")
+    except edit.EditError:
+        pass
+
+
+def test_straighten_keeps_details_and_original(lib, tmp_path, monkeypatch):
+    import shutil
+    from PIL import Image
+    from hearth.apps.photos import edit, ops as ops_mod
+    _, labels, _ = lib
+    p = str(tmp_path / "tilt.jpg")
+    shutil.copy(labels["work_tue"], p)
+    monkeypatch.setattr(ops_mod, "_send2trash", None)             # use the visible fallback folder
+    where = edit.straighten(p, 4.0)
+    k = edit.crop_scale(640, 480, 4.0)
+    with Image.open(p) as im:
+        assert abs(im.width - 640 * k) <= 2 and abs(im.height - 480 * k) <= 2
+    m = read_meta(p)
+    assert m.taken == datetime(2026, 3, 10, 10, 30) and m.lat == pytest.approx(WORK_PLACE[0], abs=1e-3)
+    assert m.camera == "Apple iPhone 14"
+    kept = os.listdir(where)
+    assert kept == ["tilt (before edit).jpg"]
+    assert open(os.path.join(where, kept[0]), "rb").read() == open(labels["work_tue"], "rb").read()
+    assert not any("before edit" in n for n in os.listdir(tmp_path))  # no stray copy left behind
+    assert edit.crop_scale(640, 480, 0) == 1.0 and 0.85 < edit.crop_scale(640, 480, 5) < 1

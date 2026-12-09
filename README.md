@@ -52,6 +52,17 @@ play in the details panel on the right; open it in the big viewer (Space or
 double-click) and it plays straight away, with Space to pause. **O** still opens it
 in your usual player.
 
+### Turning and straightening photos
+
+**R** / **L** (or right-click) turns the selected photos a quarter turn right or left.
+For phone and camera photos this is lossless: only the "which way up" note in the
+file changes, so nothing is lost and turning back restores the file exactly.
+
+**S** (or **Straighten…** in the big viewer) opens a window to straighten a tilted
+photo by a small angle against a grid. The bright frame shows what will be kept.
+The photo is saved again at high quality with its date, camera and location; the
+original goes to the Recycle Bin first, so it can always be restored.
+
 ### Large folders and backup drives
 
 The first time a folder is opened, every photo is read once and a thumbnail is made;
@@ -81,6 +92,8 @@ never matches a time filter.
 | K / P | mark Keep |
 | U | clear mark |
 | C | copy to the current photo book |
+| R / L | rotate right / left |
+| S | straighten… |
 | Space / Enter / double-click | big viewer (← → to move, Esc to return) |
 | O | open in the default app |
 | Ctrl + wheel, Ctrl + / Ctrl - | thumbnail size |

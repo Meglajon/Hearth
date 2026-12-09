@@ -247,6 +247,8 @@ _KEY_ACTIONS = {
     _code(Qt.Key.Key_X): "reject", _code(Qt.Key.Key_Delete): "reject",
     _code(Qt.Key.Key_K): "keep", _code(Qt.Key.Key_P): "keep",
     _code(Qt.Key.Key_U): "clear", _code(Qt.Key.Key_C): "book", _code(Qt.Key.Key_O): "external",
+    _code(Qt.Key.Key_R): "rotate_cw", _code(Qt.Key.Key_L): "rotate_ccw",
+    _code(Qt.Key.Key_S): "straighten",
     _code(Qt.Key.Key_Space): "open", _code(Qt.Key.Key_Return): "open",
     _code(Qt.Key.Key_Enter): "open",
 }
@@ -255,7 +257,7 @@ _KEY_ACTIONS = {
 class GridView(QListView):
     """Icon grid with keyboard culling keys and Ctrl+wheel zoom."""
 
-    key_action = Signal(str)          # keep | reject | clear | book | open | external
+    key_action = Signal(str)          # keep | reject | clear | book | open | external | rotate_* | straighten
     zoom_step = Signal(int)           # +1 / -1
 
     def __init__(self, parent=None):

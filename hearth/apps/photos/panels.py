@@ -192,6 +192,7 @@ class FilterPanel(QScrollArea):
     set_place = Signal()
     detect_place = Signal()
     show_place = Signal()
+    cleared = Signal()                 # "Clear all filters": the search box is cleared too
 
     TYPE_CHOICES = [
         ("Everything", None, None),
@@ -231,19 +232,24 @@ class FilterPanel(QScrollArea):
         q = QVBoxLayout(quick)
         row = QHBoxLayout()
         self.work_btn = QPushButton("Work hours")
-        self.work_btn.setObjectName("primary")
         self.work_btn.setToolTip("Show photos taken during your working hours on working days,\n"
-                                 "skipping bank holidays and your days off.")
-        self.work_btn.clicked.connect(self.apply_work_preset)
+                                 "skipping bank holidays and your days off. Click again to turn off.")
         self.weekend_btn = QPushButton("Evenings && weekends")
-        self.weekend_btn.setToolTip("The opposite: everything taken outside working hours.")
-        self.weekend_btn.clicked.connect(self.apply_personal_preset)
+        self.weekend_btn.setToolTip("The opposite: everything taken outside working hours.\n"
+                                    "Click again to turn off.")
+        for b in (self.work_btn, self.weekend_btn):
+            b.setCheckable(True)                    # lit up only while that filter is applied
+        self.work_btn.clicked.connect(
+            lambda *_: self.apply_work_preset() if self.work_btn.isChecked() else self.clear())
+        self.weekend_btn.clicked.connect(
+            lambda *_: self.apply_personal_preset() if self.weekend_btn.isChecked() else self.clear())
         row.addWidget(self.work_btn)
         row.addWidget(self.weekend_btn)
         q.addLayout(row)
         row2 = QHBoxLayout()
         clear = QPushButton("Clear all filters")
-        clear.clicked.connect(self.clear)
+        clear.clicked.connect(lambda *_: self.clear())
+        self.clear_btn = clear
         pattern_btn = QPushButton("My working pattern…")
         pattern_btn.clicked.connect(lambda *_: self.edit_pattern.emit())
         row2.addWidget(clear)
@@ -393,7 +399,26 @@ class FilterPanel(QScrollArea):
     # ---- state
     def _emit(self, *_args) -> None:
         if not self._quiet:
+            self._sync_presets()
             self.changed.emit()
+
+    def _preset_state(self) -> tuple:
+        return (tuple(b.isChecked() for b in self.day_btns), self.use_time.isChecked(),
+                self.time_from.time().toString("HH:mm"), self.time_to.time().toString("HH:mm"),
+                self.skip_bank.isChecked(), self.skip_off.isChecked(), self.trusted.isChecked(),
+                self.invert.isChecked())
+
+    def _sync_presets(self) -> None:
+        """Light up a quick-filter button only while its settings are exactly what's applied."""
+        p = self.pattern
+        days = tuple(i in p.days for i in range(7))
+        hours = (p.start.strftime("%H:%M"), p.end.strftime("%H:%M"))
+        now = self._preset_state()
+        self.work_btn.setChecked(now == (days, True) + hours + (True, True, True, False))
+        self.weekend_btn.setChecked(now == (days, True) + hours + (True, True, False, True))
+
+    def is_filtered(self) -> bool:
+        return bool(self.describe())
 
     def _enable_inputs(self, *_args) -> None:
         self.date_from.setEnabled(self.use_dates.isChecked())
@@ -409,6 +434,7 @@ class FilterPanel(QScrollArea):
         p = self.pattern
         n = len(p.days_off)
         self.skip_off.setText(f"Leave out my days off ({n} period{'s' if n != 1 else ''} set)")
+        self._sync_presets()
         self.map_btn.setEnabled(bool(p.place))
         if p.place:
             self.place_label.setText(f"Work location set: {p.place[0]:.4f}, {p.place[1]:.4f}")
@@ -450,6 +476,7 @@ class FilterPanel(QScrollArea):
         finally:
             self._quiet = False
         self._enable_inputs()
+        self._sync_presets()
         self.changed.emit()
 
     def clear(self) -> None:
@@ -465,6 +492,7 @@ class FilterPanel(QScrollArea):
             for i in range(self.cameras.count()):
                 self.cameras.item(i).setCheckState(Qt.CheckState.Checked)
         self._set(go)
+        self.cleared.emit()
 
     def _apply_pattern(self, invert: bool) -> None:
         p = self.pattern
@@ -636,11 +664,19 @@ class Viewer(QWidget):
         reject.setObjectName("reject")
         clear = QPushButton("Clear (U)")
         book = QPushButton("Add to photo book (C)")
+        turn_left = QPushButton("⟲")
+        turn_left.setToolTip("Rotate left (L)")
+        turn_right = QPushButton("⟳")
+        turn_right.setToolTip("Rotate right (R)")
+        level = QPushButton("Straighten… (S)")
+        turn_left.clicked.connect(lambda *_: self.action.emit("rotate_ccw"))
+        turn_right.clicked.connect(lambda *_: self.action.emit("rotate_cw"))
+        level.clicked.connect(lambda *_: self.action.emit("straighten"))
         keep.clicked.connect(lambda *_: self.action.emit("keep"))
         reject.clicked.connect(lambda *_: self.action.emit("reject"))
         clear.clicked.connect(lambda *_: self.action.emit("clear"))
         book.clicked.connect(lambda *_: self.action.emit("book"))
-        for b in (back, prev_btn, next_btn, keep, reject, clear, book):
+        for b in (back, prev_btn, next_btn, keep, reject, clear, book, turn_left, turn_right, level):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         row.addWidget(back)
         row.addWidget(prev_btn)
@@ -650,6 +686,10 @@ class Viewer(QWidget):
         row.addWidget(reject)
         row.addWidget(clear)
         row.addWidget(book)
+        row.addSpacing(10)
+        row.addWidget(turn_left)
+        row.addWidget(turn_right)
+        row.addWidget(level)
         self.canvas = ImageCanvas()
         self.stack = QStackedWidget()
         self.stack.addWidget(self.canvas)
@@ -715,6 +755,9 @@ class Viewer(QWidget):
             key_code(Qt.Key.Key_U): lambda: self.action.emit("clear"),
             key_code(Qt.Key.Key_C): lambda: self.action.emit("book"),
             key_code(Qt.Key.Key_O): lambda: self.action.emit("external"),
+            key_code(Qt.Key.Key_R): lambda: self.action.emit("rotate_cw"),
+            key_code(Qt.Key.Key_L): lambda: self.action.emit("rotate_ccw"),
+            key_code(Qt.Key.Key_S): lambda: self.action.emit("straighten"),
         }
         fn = table.get(key_code(key))
         if fn:
