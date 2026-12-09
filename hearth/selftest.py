@@ -186,7 +186,8 @@ def _run(work: str, out: str) -> int:
     have = sum(1 for m in images if photos.thumbs.peek(m.path) is not None)
     check("thumbnails generated", ok and have == len(images), f"{have} of {len(images)}")
     from .apps.photos.video import VIDEO_OK
-    check("video playback available", VIDEO_OK, "Qt multimedia add-on missing - run the installer again")
+    check("video playback available", VIDEO_OK,
+          "" if VIDEO_OK else "Qt multimedia add-on missing - run the installer again")
     if VIDEO_OK:
         wait_for(lambda: photos.thumbs.peek(clip) is not None or photos.thumbs.failed(clip), 30)
         img = photos.thumbs.peek(clip)
@@ -493,7 +494,11 @@ def _bench(folder: str, lines: list) -> None:
 
     setup_logging()
     app = create_app(sys.argv[:1])
-    window = MainWindow(Settings(data_dir() / "settings.json"))
+    settings = Settings(data_dir() / "settings.json")
+    # don't reopen the user's own last folder, and put their folder history back afterwards
+    saved = {k: settings.get(k) for k in ("photos.last_root", "photos.recent", "shell.last_app")}
+    settings.set("photos.last_root", "")
+    window = MainWindow(settings)
     window.show()
     window.open_app("photos")
     app.processEvents()
@@ -561,6 +566,27 @@ def _bench(folder: str, lines: list) -> None:
         lines.append(f"big viewer full image: {'ok' if got else 'not loaded'} "
                      f"{img.width() if img is not None else 0}px wide in {(time.perf_counter() - t) * 1000:.0f} ms")
         photos.close_viewer()
+    videos = [m for m in photos.items.values() if m.kind == "video"]
+    if videos:
+        t2 = time.time()
+        wait_for(lambda: all(photos.thumbs.peek(m.path) is not None or photos.thumbs.failed(m.path)
+                             for m in videos), 900)
+        made = sum(1 for m in videos if photos.thumbs.peek(m.path) is not None)
+        bad = [m.name for m in videos if photos.thumbs.failed(m.path)]
+        lines.append(f"video thumbnails: {made} of {len(videos)} in {time.time() - t2:.1f}s; "
+                     f"{len(bad)} failed {bad[:5]}")
+        player = photos.viewer.player
+        if player is not None:
+            sample = sorted(videos, key=lambda m: m.size)[len(videos) // 2]
+            row = photos.model.row_of(sample.path)
+            photos.grid.setCurrentIndex(photos.model.index(row, 0))
+            t3 = time.perf_counter()
+            photos.open_viewer()
+            ok = wait_for(lambda: player.player.position() > 1000, 20)
+            lines.append(f"play {sample.name} ({sample.size / 1e6:.0f} MB): "
+                         f"{'playing' if ok else 'NOT PLAYING'} after {(time.perf_counter() - t3):.1f}s, "
+                         f"position {player.player.position()} ms, error: {player.player.errorString() or 'none'}")
+            photos.close_viewer()
     guess = photos.detect_work_place(ask=False)
     if guess is None:
         lines.append("workplace detection: no clear answer")
@@ -575,6 +601,12 @@ def _bench(folder: str, lines: list) -> None:
     lines.append(f"cameras: {sorted(cameras.items(), key=lambda kv: -kv[1])[:6]}")
     window.close()
     app.processEvents()
+    for k, v in saved.items():
+        if v is None:
+            settings._data.pop(k, None)      # it wasn't set before: leave it unset
+            settings.save()
+        else:
+            settings.set(k, v)
     modal = QApplication.activeModalWidget()
     lines.append(f"pop-ups left open: {'none' if modal is None else modal.windowTitle()}")
 
