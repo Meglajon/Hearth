@@ -262,9 +262,16 @@ class MontageDialog(QDialog):
         self.mode.setCurrentIndex(max(0, self.mode.findData(opts.get("mode", "calendar"))))
         self.year = QComboBox()
         years = sorted({m.taken.year for m in self.pool}, reverse=True)
+        if len(years) > 1:
+            self.year.addItem(f"All years {years[-1]}-{years[0]}  ({len(self.pool):,} photos)", 0)
+            self.year.setItemData(0, "Each month's page uses that month's photos from every "
+                                     "year, shared out evenly between the years.",
+                                  Qt.ItemDataRole.ToolTipRole)
         for y in years:
             n = sum(1 for m in self.pool if m.taken.year == y)
             self.year.addItem(f"{y}  ({n:,} photos)", y)
+        if len(years) > 1:
+            self.year.setCurrentIndex(1)            # the latest year, until you choose otherwise
         self.per_page = QSpinBox()
         self.per_page.setRange(1, 500)
         self.per_page.setValue(int(opts.get("per_page", 9)))

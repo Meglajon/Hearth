@@ -72,6 +72,9 @@ in the browser, or from the photos you've selected. Filter first: for example
 * **Calendar**: a cover for the year plus one page per month (13 images), each month
   using photos taken in that month. Or 12 month pages only, one page for a whole
   year, or one page from whatever you've chosen.
+* **Year → All years**: each month's page uses that month's photos from every year
+  (every January on the January page, and so on), shared out evenly between the years so
+  a busy year doesn't take over. With 12 years, 12 photos per page gives one from each.
 * Set the most photos per page; a month with fewer good photos uses fewer, bigger ones.
   Go up to hundreds for a mosaic of tiny photos (a spacing of about 0.5 mm suits).
 * Previews are drawn quickly from the saved thumbnails; **Save** then reads every

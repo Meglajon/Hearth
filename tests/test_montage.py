@@ -212,3 +212,26 @@ def test_keep_marked_photos_come_out_bigger():
         areas = [c.w * c.h for c in cells]
         sizes.append(areas[5] / (sum(areas) / len(areas)))
     assert sum(sizes) / len(sizes) > 1.3
+
+
+def test_all_years_calendar_uses_each_month_from_every_year_evenly():
+    import random
+    rnd = random.Random(3)
+    pool = []
+    for year in range(2014, 2026):
+        busy = 40 if year == 2024 else 6            # one year with far more photos
+        for i in range(busy):
+            day = 1 + rnd.randrange(28)
+            pool.append(meta(f"{year}_{i}.jpg", datetime(year, 1, day, 9 + i % 10, i % 60)))
+            pool.append(meta(f"{year}_j{i}.jpg", datetime(year, 7, day, 9 + i % 10, i % 60)))
+    plans = M.plan(pool, "calendar", 0)
+    assert len(plans) == 13 and plans[0].title == "2014-2025"
+    jan = plans[1]
+    assert jan.title == "January" and jan.label == "All years 2014-2025-01 January"
+    assert all(m.taken.month == 1 for m in jan.pool) and len({m.taken.year for m in jan.pool}) == 12
+    chosen = M.choose(jan.pool, 12, avoid_similar=False)
+    assert sorted(m.taken.year for m in chosen) == list(range(2014, 2026))   # one from each year
+    chosen = M.choose(jan.pool, 24, avoid_similar=False)
+    per_year = {y: sum(1 for m in chosen if m.taken.year == y) for y in range(2014, 2026)}
+    assert max(per_year.values()) - min(per_year.values()) <= 1, per_year     # the busy year doesn't win
+    assert M.plan(pool, "calendar", 2020)[1].title == "January 2020"        # a single year still works

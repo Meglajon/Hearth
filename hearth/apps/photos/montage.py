@@ -185,7 +185,13 @@ def choose(pool: Sequence[PhotoMeta], count: int, seed: int = 0, prefer_keep: bo
     remaining = count - len(chosen)
     used = {m.taken.date() for m in chosen}
     free_days = [d for d in days if d not in used]
-    if remaining > 0 and free_days:
+    if remaining > 0 and free_days and len({d.year for d in free_days}) > 1:
+        first = _spread_over_years(free_days, remaining, rnd)   # e.g. every January since 2014
+        for day in first:
+            if len(chosen) >= count:
+                break
+            take_from(day)
+    elif remaining > 0 and free_days:
         if len(free_days) > remaining:
             step = len(free_days) / remaining
             offset = rnd.random() * step
@@ -207,6 +213,41 @@ def choose(pool: Sequence[PhotoMeta], count: int, seed: int = 0, prefer_keep: bo
         if not progressed:
             break
     return sorted(chosen, key=lambda m: (m.taken, m.path))
+
+
+def _spread_over_years(days: Sequence, count: int, rnd: random.Random) -> list:
+    """Pick `count` days shared out as evenly as possible between the years, each year's
+    days spread across it. A year with fewer photo days gives its spare places to others."""
+    by_year: Dict[int, list] = defaultdict(list)
+    for d in days:
+        by_year[d.year].append(d)
+    years = sorted(by_year)
+    quota = {y: 0 for y in years}
+    order = years[:]
+    rnd.shuffle(order)                     # which years get the odd extra ones
+    left = count
+    while left > 0:
+        progressed = False
+        for y in order:
+            if left and quota[y] < len(by_year[y]):
+                quota[y] += 1
+                left -= 1
+                progressed = True
+        if not progressed:
+            break
+    picks: Dict[int, list] = {}
+    for y in years:
+        ds, q = by_year[y], quota[y]
+        if q >= len(ds):
+            picks[y] = list(ds)
+        elif q:
+            step = len(ds) / q
+            off = rnd.random() * step
+            picks[y] = [ds[min(len(ds) - 1, int(off + i * step))] for i in range(q)]
+    out = []                               # interleaved, so every year gets a turn early
+    for i in range(max((len(v) for v in picks.values()), default=0)):
+        out.extend(v[i] for v in picks.values() if i < len(v))
+    return out
 
 
 # ------------------------------------------------------------------ layout
@@ -655,14 +696,20 @@ def plan(pool: Sequence[PhotoMeta], mode: str, year: int) -> List[Montage]:
         return [Montage("", "Montage", list(dated))]
     if mode == "mosaic":
         return [Montage("", "Mosaic", list(dated))]
-    in_year = [m for m in dated if m.taken.year == year]
+    if year:
+        in_year = [m for m in dated if m.taken.year == year]
+        span, tag = str(year), str(year)
+    else:                                   # all years: every January on the January page ...
+        in_year = list(dated)
+        ys = sorted({m.taken.year for m in dated}) or [0]
+        span = f"{ys[0]}-{ys[-1]}" if ys[0] != ys[-1] else str(ys[0])
+        tag = f"All years {span}"
     out: List[Montage] = []
     if mode in ("calendar", "year"):
-        out.append(Montage(str(year), f"{year}-00 Cover" if mode == "calendar" else f"{year}",
-                           in_year))
+        out.append(Montage(span, f"{tag}-00 Cover" if mode == "calendar" else tag, in_year))
     if mode in ("calendar", "months"):
         for month in range(1, 13):
             name = calendar.month_name[month]
-            out.append(Montage(f"{name} {year}", f"{year}-{month:02d} {name}",
+            out.append(Montage(f"{name} {year}" if year else name, f"{tag}-{month:02d} {name}",
                                [m for m in in_year if m.taken.month == month]))
     return out
