@@ -10,6 +10,7 @@ the Recycle Bin first, so it can always be restored.
 """
 from __future__ import annotations
 
+import io
 import math
 import os
 import shutil
@@ -36,6 +37,13 @@ class EditError(Exception):
 
 def _find_orientation(path: str) -> Optional[Tuple[int, str]]:
     """(byte offset of the Orientation value, byte order) inside a JPEG, or None."""
+    try:
+        return _scan_for_orientation(path)
+    except (struct.error, ValueError, IndexError):
+        return None                                 # damaged EXIF: turn the pixels instead
+
+
+def _scan_for_orientation(path: str) -> Optional[Tuple[int, str]]:
     with open(path, "rb") as f:
         if f.read(2) != b"\xff\xd8":
             return None
@@ -91,6 +99,21 @@ def _write_orientation_in_place(path: str, value: int) -> bool:
         f.seek(offset)
         f.write(struct.pack(e + "H", value))
     return True
+
+
+def _open_fully(path: str) -> Image.Image:
+    """Read the whole photo into memory, so no file handle is left open on it.
+
+    (On Windows an open handle stops the finished picture being saved over the file.)
+    """
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        return im
+    except Exception as e:
+        raise EditError(f"Couldn't open the photo: {e}") from e
 
 
 # ------------------------------------------------------------------ saving a redrawn picture
@@ -153,13 +176,12 @@ def rotate(path: str, clockwise: bool = True) -> str:
     if ext in (".jpg", ".jpeg"):
         current = read_orientation(path)
         if _write_orientation_in_place(path, table[current]):
+            if read_orientation(path) != table[current]:
+                raise EditError("The change wasn't kept - the drive may be read-only "
+                                "or the file locked by another program.")
             return "lossless"
     # no Orientation tag to change (or not a JPEG): turn the pixels themselves
-    try:
-        original = Image.open(path)
-        original.load()
-    except Exception as e:
-        raise EditError(f"Couldn't open the photo: {e}") from e
+    original = _open_fully(path)
     if ext not in (".png", ".bmp"):
         keep_original(path)
     upright = ImageOps.exif_transpose(original)
@@ -201,11 +223,7 @@ def straighten(path: str, degrees: float) -> str:
     ext = os.path.splitext(path)[1].lower()
     if ext not in ROTATABLE:
         raise EditError("Only photos can be straightened here, not videos.")
-    try:
-        original = Image.open(path)
-        original.load()
-    except Exception as e:
-        raise EditError(f"Couldn't open the photo: {e}") from e
+    original = _open_fully(path)
     where = keep_original(path)
     upright = ImageOps.exif_transpose(original)
     _save_redrawn(path, straightened(upright, degrees), original)

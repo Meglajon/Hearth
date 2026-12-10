@@ -9,22 +9,43 @@ echo  This creates a private Python environment in this folder (.venv) and
 echo  downloads the libraries Hearth needs. Nothing else on the PC is changed.
 echo.
 
+rem Unzipped? Running straight from inside the ZIP puts everything in a temporary folder.
+echo "%~dp0" | find /i "\AppData\Local\Temp\" >nul && (
+  echo  This is running from inside the ZIP file. Right-click the ZIP, choose
+  echo  "Extract All...", pick a folder such as C:\Users\%USERNAME%\Hearth,
+  echo  then run "Install Hearth.bat" from the extracted folder.
+  pause
+  exit /b 1
+)
+echo "%~dp0" | find /i "\OneDrive" >nul && (
+  echo  Note: this folder is inside OneDrive. Syncing the thousands of library files
+  echo  can make setup fail or slow Hearth down. A folder outside OneDrive, such as
+  echo  C:\Users\%USERNAME%\Hearth, works best. Close this window to move it first,
+  echo  or press a key to carry on here anyway.
+  pause
+)
+
+rem Find a real Python 3.10 or newer. Versions 3.13 down to 3.10 are tried first: the
+rem window library may not be ready yet for a brand-new Python. The "python" that
+rem new Windows PCs have only opens the Microsoft Store, so each one is test-run.
 set "PY="
-where py >nul 2>nul && set "PY=py -3"
-if not defined PY ( where python >nul 2>nul && set "PY=python" )
+call :find_python
 if not defined PY (
-  echo  Python was not found. Trying to install it with winget...
-  winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
-  where py >nul 2>nul && set "PY=py -3"
+  echo  Python was not found. Installing Python 3.12 with winget...
+  winget install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements
+  call :find_python
 )
 if not defined PY (
   echo.
   echo  Python could not be found or installed automatically.
-  echo  Install Python 3.10 or newer from https://www.python.org/downloads/
+  echo  Install Python 3.12 from https://www.python.org/downloads/
   echo  ^(tick "Add python.exe to PATH"^), then run this file again.
   pause
   exit /b 1
 )
+for /f "usebackq delims=" %%v in (`call %PY% -c "import sys; print(sys.version.split()[0])"`) do set "PYVER=%%v"
+echo  Using Python %PYVER%
+echo.
 
 rem Moving up from LifeTools (the old name): reuse its environment instead of downloading again.
 if not exist ".venv\Scripts\python.exe" if exist "..\LifeTools\.venv\Scripts\python.exe" (
@@ -36,7 +57,7 @@ if not exist ".venv\Scripts\python.exe" if exist "..\LifeTools\.venv\Scripts\pyt
 if not exist ".venv\Scripts\python.exe" (
   echo  [1/4] Creating the private environment...
   %PY% -m venv .venv
-  if errorlevel 1 ( echo  Could not create the environment. & pause & exit /b 1 )
+  if errorlevel 1 ( echo  Could not create the environment with Python %PYVER%. & pause & exit /b 1 )
 ) else (
   echo  [1/4] Environment already exists.
 )
@@ -51,6 +72,9 @@ if defined QTVER ".venv\Scripts\python.exe" -m pip install "PySide6-Addons==%QTV
 if errorlevel 1 (
   echo.
   echo  The libraries could not be installed. Check the internet connection and run this again.
+  echo  If it still fails, Python %PYVER% may be too new for them: install Python 3.12
+  echo  ^(winget install -e --id Python.Python.3.12^), delete the .venv folder here, and
+  echo  run this file again.
   pause
   exit /b 1
 )
@@ -73,6 +97,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFol
 
 echo.
 echo  Setup finished. Start Hearth from the Desktop shortcut, or Hearth.bat in this folder.
+echo  If Hearth doesn't open, run "Hearth.bat debug" ^(or "Start Hearth - show errors.bat"^)
+echo  to see why.
 echo.
 
 if exist "selftest_output\keep_testing.txt" goto runner
@@ -108,3 +134,19 @@ if exist "selftest_output\run_request.txt" (
 timeout /t 2 /nobreak >nul
 set /a IDLE+=1
 goto loop
+
+rem ---------------------------------------------------------------- helpers
+:find_python
+for %%v in (3.13 3.12 3.11 3.10) do if not defined PY call :try_python py -%%v
+if not defined PY call :try_python py -3
+if not defined PY call :try_python python
+rem just installed by winget: not on this window's PATH yet, so look where it goes
+for %%d in (Python313 Python312 Python311 Python310) do (
+  if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\%%d\python.exe" call :try_python "%LOCALAPPDATA%\Programs\Python\%%d\python.exe"
+)
+exit /b 0
+
+:try_python
+%* -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul
+if not errorlevel 1 set "PY=%*"
+exit /b 0

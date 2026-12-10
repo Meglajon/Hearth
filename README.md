@@ -20,7 +20,10 @@ self-test, and puts a **Hearth** shortcut on the Desktop.
 
 **Mac / Linux:** `sh install_mac_linux.sh`, then `.venv/bin/python -m hearth`.
 
-Needs Python 3.10 or newer.
+Needs Python 3.10 or newer (3.12 is the safest choice).
+
+If Hearth doesn't open after installing, double-click **Start Hearth - show errors.bat**:
+it starts Hearth in a window that shows what went wrong.
 
 ## Photos
 
@@ -54,7 +57,9 @@ in your usual player.
 
 ### Turning and straightening photos
 
-**R** / **L** (or right-click) turns the selected photos a quarter turn right or left.
+**R** / **L**, the **⟲ ⟳** buttons on the bottom bar, **Rotate left / right** under the
+preview on the right, or right-click turns the selected photos a quarter turn left or right.
+The picture turns on screen straight away, even on a slow external drive.
 For phone and camera photos this is lossless: only the "which way up" note in the
 file changes, so nothing is lost and turning back restores the file exactly.
 
@@ -106,6 +111,12 @@ other photo shown in the browser becomes a tiny tile, placed where its colours m
 * Space between photos of 0 mm looks best. Saved at 300 dpi like the other montages.
 
 ### Filtering tips
+
+* **Year** at the top of the filter panel shows one year at a time: pick it from the list,
+  or step with **− 1** / **+ 1** (years with no photos are skipped). Choose **All years**
+  to go back to everything.
+* Unticking **Between dates** puts the dates back to the whole library, so nothing is
+  left over from an earlier year or range.
 
 * While any filter is on, a bar above the photos says what's filtered and how many are
   shown, with its own **Clear all filters** button. Clearing also puts the dates back to
@@ -197,6 +208,8 @@ Amounts and renewal dates are read from email text, so treat them as pointers to
 check, not as exact figures.
 
 ## Adding your own tool
+
+Coding rules for this repository (for people and AI agents) are in **AGENTS.md**.
 
 Copy `hearth/apps/_template`, rename the folder, edit the few lines at the top,
 and restart. It appears in the sidebar. Each tool gets its own settings and data

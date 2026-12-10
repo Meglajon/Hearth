@@ -17,6 +17,7 @@ from .meta import PhotoMeta
 from .video import VIDEO_OK, VideoPlayer
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+ALL_YEARS = "All years"
 
 
 def key_code(key) -> int:
@@ -227,6 +228,29 @@ class FilterPanel(QScrollArea):
         col.setContentsMargins(10, 8, 10, 10)
         col.setSpacing(6)
 
+        # ---- year: the quickest way to narrow things down, so it comes first
+        yrow = QHBoxLayout()
+        yrow.setSpacing(4)
+        ylabel = QLabel("Year")
+        ylabel.setObjectName("h3")
+        self.year_prev = QPushButton("− 1")
+        self.year_prev.setToolTip("The year before (only years with photos)")
+        self.year = QComboBox()
+        self.year.setToolTip("Show one year. Use − 1 / + 1 to step through the years.")
+        self.year.setPlaceholderText("Custom dates")
+        self.year.addItem(ALL_YEARS, None)
+        self.year.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.year.setMinimumContentsLength(9)
+        self.year_next = QPushButton("+ 1")
+        self.year_next.setToolTip("The year after (only years with photos)")
+        for b in (self.year_prev, self.year_next):
+            b.setFixedWidth(44)
+        yrow.addWidget(ylabel)
+        yrow.addWidget(self.year_prev)
+        yrow.addWidget(self.year, 1)
+        yrow.addWidget(self.year_next)
+        col.addLayout(yrow)
+
         # ---- quick presets
         quick = QGroupBox("Quick filters")
         q = QVBoxLayout(quick)
@@ -406,6 +430,11 @@ class FilterPanel(QScrollArea):
         # which made it look as if dates couldn't be changed)
         for d in (self.date_from, self.date_to):
             d.dateChanged.connect(lambda *_: self._switch_on(self.use_dates))
+            d.dateChanged.connect(lambda *_: self._sync_year())
+        self.use_dates.toggled.connect(self._dates_toggled)
+        self.year.activated.connect(self._year_chosen)
+        self.year_prev.clicked.connect(lambda *_: self.step_year(-1))
+        self.year_next.clicked.connect(lambda *_: self.step_year(1))
         for t in (self.time_from, self.time_to):
             t.timeChanged.connect(lambda *_: self._switch_on(self.use_time))
         for sig in (self.use_dates.toggled, self.use_time.toggled, self.skip_bank.toggled,
@@ -422,6 +451,7 @@ class FilterPanel(QScrollArea):
             b.toggled.connect(self._emit)
         self.radius.valueChanged.connect(self._radius_changed)
         self.refresh_pattern()
+        self._sync_year()
 
     # ---- state
     def _emit(self, *_args) -> None:
@@ -481,10 +511,104 @@ class FilterPanel(QScrollArea):
             self._span = (first, last)
         if self.use_dates.isChecked() or not first or not last:
             return
+        self._reset_dates()
+
+    def _reset_dates(self) -> None:
+        """Date boxes back to the whole library, without filtering by them."""
+        span = getattr(self, "_span", None)
+        was = self._quiet
         self._quiet = True
-        self.date_from.setDate(qdate(first))
-        self.date_to.setDate(qdate(last))
-        self._quiet = False
+        try:
+            if span:
+                self.date_from.setDate(qdate(span[0]))
+                self.date_to.setDate(qdate(span[1]))
+        finally:
+            self._quiet = was
+        self._sync_year()
+
+    def _dates_toggled(self, on: bool) -> None:
+        """Turning 'Between dates' off puts the dates back to everything, so nothing is
+        left over from an earlier year or range."""
+        if not on and not self._quiet:
+            self._reset_dates()
+        self._sync_year()
+
+    # ---- year stepping
+    def set_years(self, counts: Dict[int, int]) -> None:
+        """The years that have photos, with how many in each, for the Year list."""
+        self._quiet = True
+        try:
+            self.year.clear()
+            self.year.addItem(ALL_YEARS, None)
+            for y in sorted(counts, reverse=True):
+                self.year.addItem(f"{y}   ({counts[y]:,})", y)
+        finally:
+            self._quiet = False
+        self._sync_year()
+
+    def years(self) -> List[int]:
+        return sorted(self.year.itemData(i) for i in range(1, self.year.count()))
+
+    def chosen_year(self) -> Optional[int]:
+        """The year being shown, when the dates are exactly one whole calendar year."""
+        if not self.use_dates.isChecked():
+            return None
+        a, b = pydate(self.date_from.date()), pydate(self.date_to.date())
+        if a.year == b.year and (a.month, a.day) == (1, 1) and (b.month, b.day) == (12, 31):
+            return a.year
+        return None
+
+    def show_year(self, year: Optional[int]) -> None:
+        """Filter to one calendar year (None: all years)."""
+        if year is None:
+            self._set(lambda: (self.use_dates.setChecked(False), self._reset_dates()))
+            return
+
+        def go():
+            self.date_from.setDate(QDate(year, 1, 1))
+            self.date_to.setDate(QDate(year, 12, 31))
+            self.use_dates.setChecked(True)
+        self._set(go)
+
+    def step_year(self, delta: int) -> None:
+        """− 1 / + 1: the previous or next year that has photos. From 'All years' (or a
+        custom range) it starts at the year the dates are in, else the latest year."""
+        years = self.years()
+        if not years:
+            return
+        current = self.chosen_year()
+        if current is None:
+            if self.use_dates.isChecked():
+                start = pydate(self.date_from.date()).year
+                target = start if start in years else years[-1]
+            else:
+                target = years[-1]
+        else:
+            later = [y for y in years if y > current]
+            earlier = [y for y in years if y < current]
+            if delta > 0:
+                target = later[0] if later else current
+            else:
+                target = earlier[-1] if earlier else current
+        self.show_year(target)
+
+    def _year_chosen(self, index: int) -> None:
+        self.show_year(self.year.itemData(index))
+
+    def _sync_year(self, *_args) -> None:
+        """Keep the Year list and its − / + buttons in step with the date boxes."""
+        year = self.chosen_year()
+        if year is not None:
+            index = self.year.findData(year)
+        elif self.use_dates.isChecked():
+            index = -1                              # shows "Custom dates"
+        else:
+            index = 0
+        self.year.setCurrentIndex(index)
+        years = self.years()
+        current = year if year is not None else None
+        self.year_prev.setEnabled(bool(years) and (current is None or current > years[0]))
+        self.year_next.setEnabled(bool(years) and (current is None or current < years[-1]))
 
     def set_cameras(self, counts: Dict[str, int]) -> None:
         unchecked = {self.cameras.item(i).data(Qt.ItemDataRole.UserRole)
@@ -509,6 +633,7 @@ class FilterPanel(QScrollArea):
             self._quiet = False
         self._enable_inputs()
         self._sync_presets()
+        self._sync_year()
         self.changed.emit()
 
     def clear(self) -> None:
@@ -524,10 +649,7 @@ class FilterPanel(QScrollArea):
                 combo.setCurrentIndex(0)
             for i in range(self.cameras.count()):
                 self.cameras.item(i).setCheckState(Qt.CheckState.Checked)
-            span = getattr(self, "_span", None)     # dates back to the whole library
-            if span:
-                self.date_from.setDate(qdate(span[0]))
-                self.date_to.setDate(qdate(span[1]))
+            self._reset_dates()                     # dates back to the whole library
             p = self.pattern
             self.time_from.setTime(QTime(p.start.hour, p.start.minute))
             self.time_to.setTime(QTime(p.end.hour, p.end.minute))
@@ -618,7 +740,9 @@ class FilterPanel(QScrollArea):
             parts.append("/".join(DAY_NAMES[d] for d in days) or "no days")
         if self.use_time.isChecked():
             parts.append(f"{self.time_from.time().toString('HH:mm')}–{self.time_to.time().toString('HH:mm')}")
-        if self.use_dates.isChecked():
+        if self.chosen_year() is not None:
+            parts.append(str(self.chosen_year()))
+        elif self.use_dates.isChecked():
             parts.append(f"{self.date_from.date().toString('d MMM yy')}–{self.date_to.date().toString('d MMM yy')}")
         if self.skip_bank.isChecked():
             parts.append("no bank holidays")
@@ -668,6 +792,9 @@ class ImageCanvas(QWidget):
         self._pix_key = None
         self.message = ""
         self.setMinimumSize(200, 150)
+
+    def image(self) -> Optional[QImage]:
+        return self._image
 
     def set_image(self, image: Optional[QImage], message: str = "") -> None:
         self._image = image if image is not None and not image.isNull() else None
@@ -730,10 +857,10 @@ class Viewer(QWidget):
         reject.setObjectName("reject")
         clear = QPushButton("Clear (U)")
         book = QPushButton("Add to photo book (C)")
-        turn_left = QPushButton("⟲")
-        turn_left.setToolTip("Rotate left (L)")
-        turn_right = QPushButton("⟳")
-        turn_right.setToolTip("Rotate right (R)")
+        turn_left = QPushButton("⟲ Rotate left")
+        turn_left.setToolTip("Turn a quarter turn anticlockwise (L)")
+        turn_right = QPushButton("Rotate right ⟳")
+        turn_right.setToolTip("Turn a quarter turn clockwise (R)")
         level = QPushButton("Straighten… (S)")
         turn_left.clicked.connect(lambda *_: self.action.emit("rotate_ccw"))
         turn_right.clicked.connect(lambda *_: self.action.emit("rotate_cw"))

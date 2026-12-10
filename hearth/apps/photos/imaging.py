@@ -116,10 +116,14 @@ def find_cached(cache_dir: Path, path: str, size: int, mtime: float) -> Optional
     return None
 
 
-def get_thumb(cache_dir: Path, path: str, size: int, mtime: float
+def get_thumb(cache_dir: Path, path: str, size: int, mtime: float, fresh: bool = False
               ) -> Tuple[Image.Image, bool]:
-    """Return (thumbnail, was_cached). Creates and stores the thumbnail if needed."""
-    cp = find_cached(cache_dir, path, size, mtime)
+    """Return (thumbnail, was_cached). Creates and stores the thumbnail if needed.
+
+    fresh=True ignores any stored thumbnail and makes a new one from the file (after the
+    photo has been rotated or straightened, when the stored one is out of date).
+    """
+    cp = None if fresh else find_cached(cache_dir, path, size, mtime)
     if cp is not None:
         try:
             im = Image.open(cp)

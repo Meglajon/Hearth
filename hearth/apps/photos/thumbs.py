@@ -35,14 +35,17 @@ def pil_to_qimage(im) -> QImage:
 
 
 class _Signals(QObject):
-    thumb = Signal(str, QImage, object)      # path, image (null if failed), (sharp, dhash) | None
-    preview = Signal(str, QImage)
+    # path, image (null if failed), (sharp, dhash) | None, generation it was made for
+    thumb = Signal(str, QImage, object, int)
+    preview = Signal(str, QImage, int)
 
 
 class _ThumbJob(QRunnable):
-    def __init__(self, store: "ThumbStore", path: str, size: int, mtime: float, analyse: bool):
+    def __init__(self, store: "ThumbStore", path: str, size: int, mtime: float, analyse: bool,
+                 gen: int = 0, fresh: bool = False):
         super().__init__()
         self.store, self.path, self.size, self.mtime, self.analyse = store, path, size, mtime, analyse
+        self.gen, self.fresh = gen, fresh
         self.setAutoDelete(True)
 
     def run(self) -> None:
@@ -50,22 +53,23 @@ class _ThumbJob(QRunnable):
         if store.closing:
             return
         try:
-            im, _cached = imaging.get_thumb(store.cache_dir, self.path, self.size, self.mtime)
+            im, _cached = imaging.get_thumb(store.cache_dir, self.path, self.size, self.mtime,
+                                            fresh=self.fresh)
             analysis = imaging.analyse(im) if self.analyse else None
             image = pil_to_qimage(im)
         except Exception:
             image, analysis = QImage(), None
         if not store.closing:
             try:
-                store.signals.thumb.emit(self.path, image, analysis)
+                store.signals.thumb.emit(self.path, image, analysis, self.gen)
             except RuntimeError:
                 pass          # the app is closing and the receiver has gone
 
 
 class _PreviewJob(QRunnable):
-    def __init__(self, store: "ThumbStore", path: str, max_edge: int):
+    def __init__(self, store: "ThumbStore", path: str, max_edge: int, gen: int = 0):
         super().__init__()
-        self.store, self.path, self.max_edge = store, path, max_edge
+        self.store, self.path, self.max_edge, self.gen = store, path, max_edge, gen
         self.setAutoDelete(True)
 
     def run(self) -> None:
@@ -77,7 +81,7 @@ class _PreviewJob(QRunnable):
             image = QImage()
         if not self.store.closing:
             try:
-                self.store.signals.preview.emit(self.path, image)
+                self.store.signals.preview.emit(self.path, image, self.gen)
             except RuntimeError:
                 pass
 
@@ -110,6 +114,12 @@ class ThumbStore(QObject):
         self._tick = 1
         self.videos = VideoThumbnailer(self._video_frame, self) if VIDEO_OK else None
         self._video_keys: Dict[str, object] = {}
+        # Bumped each time a photo's file is edited. A thumbnail or preview that was being
+        # made from the file as it was before (slow on an external drive) is thrown away
+        # when it arrives, instead of putting the unrotated picture back on screen.
+        self._gen: Dict[str, int] = {}
+        self._fresh: set = set()                # remake from the file, ignoring the disk cache
+        self._metas: Dict[str, PhotoMeta] = {}  # photos edited this session, for remaking
 
     # ---- public
     def get(self, meta: PhotoMeta, urgent: bool = True) -> Optional[QImage]:
@@ -142,7 +152,8 @@ class ThumbStore(QObject):
         if queued is not None and (queued > PRIORITY_BACKGROUND or not urgent):
             return                            # already queued at least as urgently
         self._pending[meta.path] = priority
-        job = _ThumbJob(self, meta.path, meta.size, meta.mtime, analyse=meta.sharp is None)
+        job = _ThumbJob(self, meta.path, meta.size, meta.mtime, analyse=meta.sharp is None,
+                        gen=self._gen.get(meta.path, 0), fresh=meta.path in self._fresh)
         if urgent:
             self.pool.start(job, priority)
         else:
@@ -162,7 +173,8 @@ class ThumbStore(QObject):
         self._pending[meta.path] = self._tick if urgent else PRIORITY_BACKGROUND
         if cached is not None:
             self._tick += 1
-            self.pool.start(_ThumbJob(self, meta.path, meta.size, meta.mtime, analyse=False),
+            self.pool.start(_ThumbJob(self, meta.path, meta.size, meta.mtime, analyse=False,
+                                      gen=self._gen.get(meta.path, 0)),
                             self._tick if urgent else PRIORITY_BACKGROUND)
         else:
             self._video_keys[meta.path] = imaging.thumb_cache_path(
@@ -172,11 +184,32 @@ class ThumbStore(QObject):
     def _video_frame(self, path: str, image) -> None:
         cached = self._video_keys.pop(path, None)
         small = save_frame(image, cached, imaging.THUMB_SIZE) if (image is not None and cached) else None
-        self._on_thumb(path, small if small is not None else QImage(), None)
+        self._on_thumb(path, small if small is not None else QImage(), None,
+                       self._gen.get(path, 0))
 
     def request_preview(self, path: str, max_edge: int) -> None:
         if not self.closing:
-            self.pool.start(_PreviewJob(self, path, max_edge), PRIORITY_PREVIEW)
+            self.pool.start(_PreviewJob(self, path, max_edge, self._gen.get(path, 0)),
+                            PRIORITY_PREVIEW)
+
+    def refresh(self, meta: PhotoMeta, stand_in: Optional[QImage] = None) -> None:
+        """The photo's file has just been changed (rotated, straightened): remake its
+        thumbnail from the file. `stand_in` (e.g. the old thumbnail turned round) is
+        shown meanwhile, so the change is visible at once even on a slow drive."""
+        path = meta.path
+        self.forget(path)
+        self._gen[path] = self._gen.get(path, 0) + 1
+        for cp in (imaging.thumb_cache_path(self.cache_dir, path, meta.size, meta.mtime),
+                   imaging.legacy_cache_path(self.cache_dir, path, meta.size, meta.mtime)):
+            try:
+                cp.unlink()
+            except OSError:
+                pass
+        if stand_in is not None and not stand_in.isNull():
+            self._keep(path, stand_in)
+        self._fresh.add(path)
+        self.request(meta, urgent=True)
+        self._metas[path] = meta
 
     def forget(self, path: str) -> None:
         img = self._cache.pop(path, None)
@@ -204,24 +237,41 @@ class ThumbStore(QObject):
         self.pool.waitForDone(4000)
 
     # ---- internals
-    def _on_preview(self, path: str, image: QImage) -> None:
-        self.preview_ready.emit(path, image)
+    def _on_preview(self, path: str, image: QImage, gen: int) -> None:
+        if gen == self._gen.get(path, 0):
+            self.preview_ready.emit(path, image)
 
-    def _on_thumb(self, path: str, image: QImage, analysis) -> None:
+    def _keep(self, path: str, image: QImage) -> None:
+        old = self._cache.get(path)
+        if old is not None:
+            self._bytes -= old.sizeInBytes()
+        self._bytes += image.sizeInBytes()
+        self._cache[path] = image
+        self._cache.move_to_end(path)
+        while self._bytes > MEMORY_LIMIT and len(self._cache) > 1:
+            _old, old_img = self._cache.popitem(last=False)
+            self._bytes -= old_img.sizeInBytes()
+
+    def _on_thumb(self, path: str, image: QImage, analysis, gen: int = 0) -> None:
+        if gen != self._gen.get(path, 0):
+            # made from the file as it was before it was edited. It may also have been
+            # saved to the disk cache after the edit, so make the thumbnail once more,
+            # from the file, which writes over that.
+            meta = self._metas.get(path)
+            if meta is not None and not self.closing:
+                self._fresh.add(path)
+                self._pending.pop(path, None)
+                self.request(meta, urgent=True)
+            return
         queued = self._pending.pop(path, None)
+        self._fresh.discard(path)
         if image.isNull():
             self._failed.add(path)
         elif queued == PRIORITY_BACKGROUND and path not in self._cache:
             pass        # made in the background for later: it's saved on disk, and keeping it
                         # in memory would push out the thumbnails you're looking at
         else:
-            if path not in self._cache:
-                self._bytes += image.sizeInBytes()
-            self._cache[path] = image
-            self._cache.move_to_end(path)
-            while self._bytes > MEMORY_LIMIT and len(self._cache) > 1:
-                _old, old_img = self._cache.popitem(last=False)
-                self._bytes -= old_img.sizeInBytes()
+            self._keep(path, image)
         if analysis is not None and analysis[0] is not None:
             self.analysed.emit(path, analysis[0], analysis[1])
         self.ready.emit(path)

@@ -13,7 +13,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from PySide6.QtCore import (QItemSelection, QItemSelectionModel, QPoint, Qt, QThread, QTimer, QUrl,
                             Signal)
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QImage, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog,
                                QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu,
                                QMessageBox, QProgressBar, QProgressDialog, QPushButton, QSlider,
@@ -339,7 +339,15 @@ class PhotosWidget(QWidget):
         self.ext_btn = QPushButton("Open in default app (O)")
         self.reveal_btn = QPushButton("Show in folder")
         self.map_btn = QPushButton("Show on map")
+        turn = QHBoxLayout()
+        self.side_left = QPushButton("⟲ Rotate left")
+        self.side_left.setToolTip("Turn the selected photos a quarter turn anticlockwise (L)")
+        self.side_right = QPushButton("Rotate right ⟳")
+        self.side_right.setToolTip("Turn the selected photos a quarter turn clockwise (R)")
+        turn.addWidget(self.side_left)
+        turn.addWidget(self.side_right)
         icol.addWidget(self.side_stack)
+        icol.addLayout(turn)
         icol.addWidget(self.info_label, 1)
         icol.addWidget(self.ext_btn)
         icol.addWidget(self.reveal_btn)
@@ -348,7 +356,7 @@ class PhotosWidget(QWidget):
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
-        split.setSizes([300, 1000, 250])
+        split.setSizes([335, 965, 250])
         self.filter.setVisible(self.show_filters.isChecked())
         info.setVisible(self.show_details.isChecked())
         # a bar that only shows while a filter is on, so it's always obvious - and quick
@@ -383,6 +391,10 @@ class PhotosWidget(QWidget):
         self.reject_btn = QPushButton("✕ Reject (X)")
         self.reject_btn.setObjectName("reject")
         self.clear_btn = QPushButton("Clear mark (U)")
+        self.rotate_left_btn = QPushButton("⟲")
+        self.rotate_left_btn.setToolTip("Rotate the selected photos left (L)")
+        self.rotate_right_btn = QPushButton("⟳")
+        self.rotate_right_btn.setToolTip("Rotate the selected photos right (R)")
         self.select_all_btn = QPushButton("Select all shown")
         self.book_combo = QComboBox()
         self.book_combo.setMinimumWidth(170)
@@ -428,6 +440,9 @@ class PhotosWidget(QWidget):
         arow.addWidget(self.keep_btn)
         arow.addWidget(self.reject_btn)
         arow.addWidget(self.clear_btn)
+        arow.addSpacing(10)
+        arow.addWidget(self.rotate_left_btn)
+        arow.addWidget(self.rotate_right_btn)
         arow.addSpacing(10)
         arow.addWidget(self.select_all_btn)
         arow.addSpacing(18)
@@ -478,6 +493,9 @@ class PhotosWidget(QWidget):
         self.keep_btn.clicked.connect(lambda *_: self.mark(1))
         self.reject_btn.clicked.connect(lambda *_: self.mark(-1))
         self.clear_btn.clicked.connect(lambda *_: self.mark(0))
+        for btn, clockwise in ((self.rotate_left_btn, False), (self.rotate_right_btn, True),
+                               (self.side_left, False), (self.side_right, True)):
+            btn.clicked.connect(lambda *_, cw=clockwise: self.rotate_selected(cw))
         self.select_all_btn.clicked.connect(self.grid.selectAll)
         self.book_combo.activated.connect(self._book_chosen)
         self.act_new_book.triggered.connect(lambda *_: self.new_book())
@@ -621,14 +639,17 @@ class PhotosWidget(QWidget):
 
     def _library_changed(self, keep_view: bool = False) -> None:
         cams: Dict[str, int] = {}
+        years: Dict[int, int] = {}
         first = last = None
         for m in self.items.values():
             cams[m.camera] = cams.get(m.camera, 0) + 1
-            if m.taken and m.trusted:
+            if m.taken:                             # every dated photo, so "all" really is all
                 d = m.taken.date()
+                years[d.year] = years.get(d.year, 0) + 1
                 first = d if first is None or d < first else first
                 last = d if last is None or d > last else last
         self.filter.set_cameras(cams)
+        self.filter.set_years(years)
         self.filter.set_date_span(first, last)
         self._refresh(keep_view=keep_view)
 
@@ -812,6 +833,9 @@ class PhotosWidget(QWidget):
         has = m is not None
         self.ext_btn.setEnabled(has)
         self.reveal_btn.setEnabled(has)
+        photos = any(x.kind == "image" for x in (selected or ([m] if m else [])))
+        for btn in (self.side_left, self.side_right, self.rotate_left_btn, self.rotate_right_btn):
+            btn.setEnabled(photos)
         self.map_btn.setEnabled(has and m.lat is not None)
         if not has:
             self._side_video_timer.stop()
@@ -1069,15 +1093,18 @@ class PhotosWidget(QWidget):
         self._montage_dialog = None
 
     # ================================================================ rotate & straighten
-    def _after_edit(self, m: PhotoMeta) -> None:
-        """A photo's file has changed: re-read it and redraw its thumbnail."""
+    def _after_edit(self, m: PhotoMeta, stand_in: Optional[QImage] = None) -> None:
+        """A photo's file has changed: re-read it and redraw its thumbnail.
+
+        stand_in is shown until the new thumbnail is made (for a rotation: the old
+        one turned round, so the change shows at once even on a slow external drive).
+        """
         for cp in (imaging.thumb_cache_path(self.thumbs.cache_dir, m.path, m.size, m.mtime),
                    imaging.legacy_cache_path(self.thumbs.cache_dir, m.path, m.size, m.mtime)):
             try:
-                cp.unlink()
+                cp.unlink()                         # kept under the old size: no longer true
             except OSError:
                 pass
-        self.thumbs.forget(m.path)
         self.delegate.drop(m.path)
         fresh = read_meta(m.path)
         flag = m.flag
@@ -1085,6 +1112,7 @@ class PhotosWidget(QWidget):
                       "make", "model", "lat", "lon", "kind", "origin"):
             setattr(m, field, getattr(fresh, field))
         m.flag, m.sharp, m.dhash = flag, None, None
+        self.thumbs.refresh(m, stand_in)
         self.catalog.upsert_many([m])
         self._repaint(m.path)
 
@@ -1095,16 +1123,27 @@ class PhotosWidget(QWidget):
             return False
         failed: List[Tuple[str, str]] = []
         redrawn = 0
+        turn = QTransform().rotate(90 if clockwise else -90)
 
         def step(chunk: List[PhotoMeta]) -> None:
             nonlocal redrawn
             for m in chunk:
+                old = self.thumbs.peek(m.path)
                 try:
                     if edit.rotate(m.path, clockwise) == "redrawn":
                         redrawn += 1
-                    self._after_edit(m)
                 except (edit.EditError, OSError) as e:
+                    log.warning("Rotate failed for %s: %s", m.path, e)
                     failed.append((m.name, str(e)))
+                    continue
+                except Exception as e:              # never fail silently
+                    log.exception("Rotate failed for %s", m.path)
+                    failed.append((m.name, f"unexpected problem: {e}"))
+                    continue
+                try:
+                    self._after_edit(m, old.transformed(turn) if old is not None else None)
+                except Exception:
+                    log.exception("Redrawing %s after rotating it failed", m.path)
 
         run_chunked(self, f"Rotating {len(photos):,} photos…", photos, step, chunk=4)
         done = len(photos) - len(failed)
@@ -1150,6 +1189,10 @@ class PhotosWidget(QWidget):
             where = edit.straighten(m.path, angle)
             self._after_edit(m)
         except (edit.EditError, OSError) as e:
+            QMessageBox.warning(self, "Straighten", f"Couldn't straighten {m.name}:\n{e}")
+            return False
+        except Exception as e:
+            log.exception("Straighten failed for %s", m.path)
             QMessageBox.warning(self, "Straighten", f"Couldn't straighten {m.name}:\n{e}")
             return False
         finally:
@@ -1520,8 +1563,16 @@ class PhotosWidget(QWidget):
             self._show_in_viewer()
             self.viewer.setFocus()
         elif action in ("rotate_cw", "rotate_ccw"):
-            if m.kind == "image" and self._rotate([m], action == "rotate_cw"):
+            if m.kind != "image":
+                self.ctx.set_status("Videos can't be rotated here - only photos.")
+                return
+            big = self.viewer.canvas.image()
+            if self._rotate([m], action == "rotate_cw"):
                 self._show_in_viewer()
+                if big is not None:                 # turn what's on screen straight away
+                    turn = QTransform().rotate(90 if action == "rotate_cw" else -90)
+                    self.viewer.canvas.set_image(big.transformed(turn))
+            self.viewer.setFocus()
         elif action == "straighten":
             if self.straighten_current(m):
                 self._show_in_viewer()
