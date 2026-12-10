@@ -26,7 +26,8 @@ from .catalog import Catalog
 from .filters import distance_m
 from .grid import TILE_DEFAULT, TILE_MAX, TILE_MIN, GridView, PhotoDelegate, PhotoModel
 from .meta import PhotoMeta, iter_media, read_meta
-from .panels import FilterPanel, ImageCanvas, Viewer, WorkPattern, WorkPatternDialog
+from .panels import FilterPanel, WorkPattern, WorkPatternDialog
+from .viewer import ImageCanvas, Viewer
 from .straighten import StraightenDialog
 from .thumbs import ThumbStore, pil_to_qimage
 from .video import VIDEO_OK, VideoPlayer

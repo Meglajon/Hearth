@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import imaging, montage as M, photomosaic
 from .meta import PhotoMeta, read_meta
-from .panels import ImageCanvas
+from .viewer import ImageCanvas
 from .thumbs import pil_to_qimage
 
 log = logging.getLogger("hearth.photos.montage")

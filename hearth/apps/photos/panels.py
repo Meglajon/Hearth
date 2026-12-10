@@ -1,21 +1,17 @@
-"""Side panels and dialogs for the photo browser: the power filter, the work pattern
-dialog and the single-photo viewer."""
+"""Side panels and dialogs for the photo browser: the power filter and the work pattern
+dialog. The single-photo viewer is in viewer.py."""
 from __future__ import annotations
 
 from datetime import date, time
 from typing import Dict, List, Optional, Set, Tuple
 
-from PySide6.QtCore import QDate, QSize, Qt, QTime, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtCore import QDate, Qt, QTime, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog,
                                QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
-                               QTimeEdit, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
+                               QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
 
-from ...core.layout import ElidedLabel, flow_bar
-from .filters import FilterSpec
-from .meta import PhotoMeta
-from .video import VIDEO_OK, VideoPlayer
+from .filters import FilterSpec, parse_year
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 ALL_YEARS = "All years"
@@ -49,9 +45,18 @@ def parse_hhmm(text: str, default: time) -> time:
         return default
 
 
+class _SelectAllEdit(QLineEdit):
+    """A text box that selects everything when clicked into, so typing replaces it."""
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        # later, or the mouse click that gave the focus would undo the selection
+        QTimer.singleShot(0, self.selectAll)
+
+
 def _year_text(year: int, count: int) -> str:
-    """How a year shows in the Year list: '2024   (1,234)'."""
-    return f"{year}   ({count:,})"
+    """How a year shows in the Year box: '2024   (1,234)', or '2019   (no photos)'."""
+    return f"{year}   ({count:,})" if count else f"{year}   (no photos)"
 
 
 # ---------------------------------------------------------------- work pattern
@@ -222,6 +227,7 @@ class FilterPanel(QScrollArea):
         super().__init__(parent)
         self.pattern = pattern
         self._quiet = False
+        self._waiting_years: Optional[Dict[int, int]] = None   # year counts held back while typing
         self.blur_threshold: Optional[float] = None
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -242,8 +248,14 @@ class FilterPanel(QScrollArea):
         self.year_prev = QPushButton("− 1")
         self.year_prev.setToolTip("The year before (only years with photos)")
         self.year = QComboBox()
-        self.year.setToolTip("Show one year. Use − 1 / + 1 to step through the years.")
-        self.year.setPlaceholderText("Custom dates")
+        self.year.setEditable(True)
+        self.year.setLineEdit(_SelectAllEdit())
+        self.year.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.year.setCompleter(None)            # a typed year is read on Enter, not guessed
+        self.year.lineEdit().setPlaceholderText("Custom dates")
+        self.year.setToolTip("Show one year: pick it from the list, or type it (e.g. 2019)\n"
+                             "and press Enter. Type \"all\" for every year.\n"
+                             "Use − 1 / + 1 to step through the years.")
         self.year.addItem(ALL_YEARS, None)
         self.year.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.year.setMinimumContentsLength(9)
@@ -439,6 +451,7 @@ class FilterPanel(QScrollArea):
             d.dateChanged.connect(lambda *_: self._sync_year())
         self.use_dates.toggled.connect(self._dates_toggled)
         self.year.activated.connect(self._year_chosen)
+        self.year.lineEdit().editingFinished.connect(self._year_typed)
         self.year_prev.clicked.connect(lambda *_: self.step_year(-1))
         self.year_next.clicked.connect(lambda *_: self.step_year(1))
         for t in (self.time_from, self.time_to):
@@ -546,6 +559,10 @@ class FilterPanel(QScrollArea):
         Called about once a second while a folder loads: when the years are the same as
         before only the counts are updated, so an open list isn't rebuilt under the mouse.
         """
+        if self._is_typing_year():
+            self._waiting_years = counts        # don't change the box under the typing
+            return
+        self._waiting_years = None
         years = sorted(counts, reverse=True)
         self._quiet = True
         try:
@@ -610,16 +627,40 @@ class FilterPanel(QScrollArea):
     def _year_chosen(self, index: int) -> None:
         self.show_year(self.year.itemData(index))
 
+    def _is_typing_year(self) -> bool:
+        edit = self.year.lineEdit()
+        return edit.hasFocus() and edit.isModified()
+
+    def _year_typed(self) -> None:
+        """Enter (or leaving the box) after typing: show the year typed, or put the box
+        back as it was when the text isn't a year."""
+        edit = self.year.lineEdit()
+        text = edit.text()
+        was_typed = edit.isModified()
+        edit.setModified(False)
+        if self._waiting_years is not None:
+            self.set_years(self._waiting_years)
+        if was_typed and text.strip():
+            try:
+                self.show_year(parse_year(text))
+                return
+            except ValueError:
+                pass                            # not a year: just show what's applied
+        self._sync_year()
+
     def _sync_year(self, *_args) -> None:
         """Keep the Year list and its − / + buttons in step with the date boxes."""
         year = self.chosen_year()
-        if year is not None:
-            index = self.year.findData(year)
-        elif self.use_dates.isChecked():
-            index = -1                              # shows "Custom dates"
-        else:
-            index = 0
-        self.year.setCurrentIndex(index)
+        if not self._is_typing_year():
+            if year is not None:
+                index = self.year.findData(year)
+            elif self.use_dates.isChecked():
+                index = -1                          # empty, so it shows "Custom dates"
+            else:
+                index = 0
+            self.year.setCurrentIndex(index)
+            if year is not None and index < 0:      # a typed year with no photos in it
+                self.year.setEditText(_year_text(year, 0))
         years = self.years()
         current = year if year is not None else None
         self.year_prev.setEnabled(bool(years) and (current is None or current > years[0]))
@@ -793,192 +834,3 @@ class FilterPanel(QScrollArea):
         if self.invert.isChecked():
             text = f"NOT ({text})" if text else "inverted"
         return text
-
-
-# ---------------------------------------------------------------- single photo viewer
-
-class ImageCanvas(QWidget):
-    """Paints one image, fitted to the widget."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._image: Optional[QImage] = None
-        self._pix: Optional[QPixmap] = None
-        self._pix_key = None
-        self.message = ""
-        self.setMinimumSize(200, 150)
-
-    def image(self) -> Optional[QImage]:
-        return self._image
-
-    def set_image(self, image: Optional[QImage], message: str = "") -> None:
-        self._image = image if image is not None and not image.isNull() else None
-        self._pix = None
-        self.message = message
-        self.update()
-
-    def paintEvent(self, _event) -> None:
-        p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#141516"))
-        if self._image is None:
-            if self.message:
-                p.setPen(QColor("#9aa0a8"))
-                p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.message)
-            p.end()
-            return
-        dpr = float(self.devicePixelRatioF())
-        key = (self.width(), self.height(), dpr)
-        if self._pix is None or self._pix_key != key:
-            target = QSize(max(1, int(self.width() * dpr)), max(1, int(self.height() * dpr)))
-            scaled = self._image.scaled(target, Qt.AspectRatioMode.KeepAspectRatio,
-                                        Qt.TransformationMode.SmoothTransformation)
-            self._pix = QPixmap.fromImage(scaled)
-            self._pix.setDevicePixelRatio(dpr)
-            self._pix_key = key
-        w = int(round(self._pix.width() / dpr))
-        h = int(round(self._pix.height() / dpr))
-        p.drawPixmap((self.width() - w) // 2, (self.height() - h) // 2, self._pix)
-        p.end()
-
-
-class Viewer(QWidget):
-    """Full-window view of one photo with culling keys. Emits what the user asks for."""
-
-    closed = Signal()
-    step = Signal(int)               # -1 previous, +1 next
-    action = Signal(str)             # keep | reject | clear | book
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        col = QVBoxLayout(self)
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(0)
-        bar, row = flow_bar("toolbar")          # wraps on a small screen
-        back = QPushButton("←  Back to grid (Esc)")
-        back.clicked.connect(lambda *_: self.closed.emit())
-        prev_btn = QPushButton("◀")
-        next_btn = QPushButton("▶")
-        prev_btn.clicked.connect(lambda *_: self.step.emit(-1))
-        next_btn.clicked.connect(lambda *_: self.step.emit(1))
-        self.title = ElidedLabel("", max_width=520, min_width=120)
-        self.title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        keep = QPushButton("✓ Keep (K)")
-        keep.setObjectName("keep")
-        reject = QPushButton("✕ Reject (X)")
-        reject.setObjectName("reject")
-        clear = QPushButton("Clear (U)")
-        book = QPushButton("Add to photo book (C)")
-        turn_left = QPushButton("⟲ Rotate left")
-        turn_left.setToolTip("Turn a quarter turn anticlockwise (L)")
-        turn_right = QPushButton("Rotate right ⟳")
-        turn_right.setToolTip("Turn a quarter turn clockwise (R)")
-        level = QPushButton("Straighten… (S)")
-        turn_left.clicked.connect(lambda *_: self.action.emit("rotate_ccw"))
-        turn_right.clicked.connect(lambda *_: self.action.emit("rotate_cw"))
-        level.clicked.connect(lambda *_: self.action.emit("straighten"))
-        keep.clicked.connect(lambda *_: self.action.emit("keep"))
-        reject.clicked.connect(lambda *_: self.action.emit("reject"))
-        clear.clicked.connect(lambda *_: self.action.emit("clear"))
-        book.clicked.connect(lambda *_: self.action.emit("book"))
-        for b in (back, prev_btn, next_btn, keep, reject, clear, book, turn_left, turn_right, level):
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        row.addWidget(back)
-        row.addWidget(prev_btn)
-        row.addWidget(next_btn)
-        row.addWidget(self.title)
-        row.addWidget(keep)
-        row.addWidget(reject)
-        row.addWidget(clear)
-        row.addWidget(book)
-        row.addSpacing(10)
-        row.addWidget(turn_left)
-        row.addWidget(turn_right)
-        row.addWidget(level)
-        self.canvas = ImageCanvas()
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self.canvas)
-        self.player = None
-        if VIDEO_OK:
-            self.player = VideoPlayer()
-            self.player.failed.connect(self._video_failed)
-            self.stack.addWidget(self.player)
-        col.addWidget(bar)
-        col.addWidget(self.stack, 1)
-        self.path = ""
-        self.is_video = False
-
-    def show_photo(self, meta: PhotoMeta, quick: Optional[QImage], position: str,
-                   in_book: bool) -> None:
-        self.path = meta.path
-        mark = {1: "   ✓ KEEP", -1: "   ✕ REJECT"}.get(meta.flag, "")
-        when = meta.taken.strftime("%A %d %B %Y, %H:%M") if meta.taken else ""
-        book = "   [in photo book]" if in_book else ""
-        self.title.setText(f"  {position}     {meta.name}     {when}{mark}{book}")
-        self.is_video = meta.kind == "video"
-        if self.is_video and self.player is not None:
-            self.stack.setCurrentWidget(self.player)
-            self.player.load(meta.path, autoplay=True)
-            return
-        self.stop_video()
-        self.stack.setCurrentWidget(self.canvas)
-        if self.is_video:
-            self.canvas.set_image(quick, "Video - press O to play it in your default player")
-        else:
-            self.canvas.set_image(quick, "Loading…")
-
-    def stop_video(self) -> None:
-        if self.player is not None:
-            self.player.release()
-
-    def _video_failed(self, path: str, message: str) -> None:
-        if path == self.path:
-            self.player.release()
-            self.stack.setCurrentWidget(self.canvas)
-            self.canvas.set_image(None, f"{message}\nPress O to open it in your default player.")
-
-    def set_full_image(self, path: str, image: QImage) -> None:
-        if path == self.path and not image.isNull():
-            self.canvas.set_image(image)
-
-    def keyPressEvent(self, event) -> None:
-        key = event.key()
-        table = {
-            key_code(Qt.Key.Key_Escape): lambda: self.closed.emit(),
-            key_code(Qt.Key.Key_Return): lambda: self.closed.emit(),
-            key_code(Qt.Key.Key_Enter): lambda: self.closed.emit(),
-            key_code(Qt.Key.Key_Space): self._space,
-            key_code(Qt.Key.Key_Right): lambda: self.step.emit(1),
-            key_code(Qt.Key.Key_Down): lambda: self.step.emit(1),
-            key_code(Qt.Key.Key_Left): lambda: self.step.emit(-1),
-            key_code(Qt.Key.Key_Up): lambda: self.step.emit(-1),
-            key_code(Qt.Key.Key_Backspace): lambda: self.step.emit(-1),
-            key_code(Qt.Key.Key_K): lambda: self.action.emit("keep"),
-            key_code(Qt.Key.Key_P): lambda: self.action.emit("keep"),
-            key_code(Qt.Key.Key_X): lambda: self.action.emit("reject"),
-            key_code(Qt.Key.Key_Delete): lambda: self.action.emit("reject"),
-            key_code(Qt.Key.Key_U): lambda: self.action.emit("clear"),
-            key_code(Qt.Key.Key_C): lambda: self.action.emit("book"),
-            key_code(Qt.Key.Key_O): lambda: self.action.emit("external"),
-            key_code(Qt.Key.Key_R): lambda: self.action.emit("rotate_cw"),
-            key_code(Qt.Key.Key_L): lambda: self.action.emit("rotate_ccw"),
-            key_code(Qt.Key.Key_S): lambda: self.action.emit("straighten"),
-        }
-        fn = table.get(key_code(key))
-        if fn:
-            fn()
-            event.accept()
-        else:
-            super().keyPressEvent(event)
-
-    def _space(self) -> None:
-        if self.is_video and self.player is not None and self.player.path:
-            self.player.toggle()            # Space plays/pauses a video
-        else:
-            self.step.emit(1)
-
-    def wheelEvent(self, event) -> None:
-        delta = event.angleDelta().y()
-        if delta:
-            self.step.emit(-1 if delta > 0 else 1)
-        event.accept()

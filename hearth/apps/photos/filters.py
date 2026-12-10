@@ -7,12 +7,17 @@ timestamps that came from the camera.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from typing import FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from .meta import PhotoMeta
+
+EARLIEST_YEAR = 1900   # a typed year before this is a typo, not a photo
+LATEST_YEAR = 2100
+_YEAR_AT_START = re.compile(r"\s*'?(\d{4}|\d{2})(?!\d)")
 
 # ------------------------------------------------------------ bank holidays
 
@@ -285,3 +290,28 @@ def percentile(values: List[float], pct: float) -> Optional[float]:
         return None
     k = max(0, min(len(vals) - 1, int(math.ceil(pct / 100.0 * len(vals))) - 1))
     return vals[k]
+
+
+# ------------------------------------------------------------ typing a year
+
+
+def parse_year(text: str, today: Optional[date] = None) -> Optional[int]:
+    """The year someone typed into the Year box, or None for "all years".
+
+    Reads "2019", "2019   (1,234)" (the list's own wording) and short forms like "19" or
+    "'19". Raises ValueError when the text isn't a year that could be shown.
+    """
+    cleaned = text.strip()
+    if cleaned.lower().startswith("all"):
+        return None
+    found = _YEAR_AT_START.match(cleaned)
+    if not found:
+        raise ValueError(f"not a year: {text!r}")
+    year = int(found.group(1))
+    if year < 100:
+        # "19" means 2019 and "98" means 1998: a two-digit year can't be in the future
+        this_year = (today or date.today()).year
+        year += 2000 if 2000 + year <= this_year else 1900
+    if not EARLIEST_YEAR <= year <= LATEST_YEAR:
+        raise ValueError(f"year out of range: {year}")
+    return year

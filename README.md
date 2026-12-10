@@ -122,8 +122,9 @@ other photo shown in the browser becomes a tiny tile, placed where its colours m
 ### Filtering tips
 
 * **Year** at the top of the filter panel shows one year at a time: pick it from the list,
-  or step with **− 1** / **+ 1** (years with no photos are skipped). Choose **All years**
-  to go back to everything.
+  or click in the box, type the year (**2019**, or just **19**) and press **Enter**. Step
+  with **− 1** / **+ 1** (years with no photos are skipped). Choose **All years**, or type
+  **all**, to go back to everything.
 * Unticking **Between dates** puts the dates back to the whole library, so nothing is
   left over from an earlier year or range.
 
@@ -232,7 +233,7 @@ hearth/
   apps/
     home/           front page
     photos/         meta.py filters.py dupes.py ops.py   <- logic, no GUI, unit-tested
-                    grid.py panels.py thumbs.py view.py  <- screens
+                    grid.py panels.py viewer.py thumbs.py view.py  <- screens
     mail/           classify.py rules.py imap_client.py sync.py store.py / view.py
     _template/      starting point for a new tool
 tests/              run with:  .venv\Scripts\python -m pytest tests

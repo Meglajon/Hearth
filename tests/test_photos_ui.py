@@ -12,7 +12,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
 from PIL import Image  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 
 from hearth.apps.photos.meta import read_meta  # noqa: E402
 from hearth.apps.photos.panels import ALL_YEARS, FilterPanel, WorkPattern, pydate  # noqa: E402
@@ -93,6 +95,55 @@ def test_a_custom_range_is_not_shown_as_a_year(panel):
     assert panel.use_dates.isChecked()      # changing a date switches dates on
     assert panel.chosen_year() is None
     assert panel.year.currentIndex() == -1  # "Custom dates"
+
+
+def _type_year(panel, text):
+    """Type into the Year box the way a person would, then press Enter."""
+    edit = panel.year.lineEdit()
+    edit.selectAll()
+    QTest.keyClicks(edit, text)
+    QTest.keyClick(edit, Qt.Key.Key_Return)
+
+
+def test_typing_a_year_shows_it(panel):
+    _type_year(panel, "2024")
+    assert panel.chosen_year() == 2024
+    assert panel.year.currentText().startswith("2024")
+
+
+def test_typing_a_year_with_no_photos_still_shows_it(panel):
+    _type_year(panel, "2019")
+    assert panel.chosen_year() == 2019
+    assert _dates(panel) == (date(2019, 1, 1), date(2019, 12, 31))
+    assert panel.year.currentText() == "2019   (no photos)"
+    panel.step_year(1)                      # + 1 goes on to the next year that has photos
+    assert panel.chosen_year() == 2023
+
+
+def test_typing_all_shows_every_year(panel):
+    panel.show_year(2023)
+    _type_year(panel, "all")
+    assert not panel.use_dates.isChecked()
+    assert panel.year.currentText() == ALL_YEARS
+
+
+def test_typing_nonsense_changes_nothing(panel):
+    panel.show_year(2023)
+    seen = []
+    panel.changed.connect(lambda: seen.append(1))
+    _type_year(panel, "banana")
+    assert panel.chosen_year() == 2023
+    assert panel.year.currentText().startswith("2023")      # the box is put back
+    assert seen == []
+
+
+def test_new_years_wait_until_typing_is_finished(panel, monkeypatch):
+    monkeypatch.setattr(panel, "_is_typing_year", lambda: True)
+    panel.set_years({2020: 1, 2023: 5, 2024: 3, 2026: 2})
+    assert panel.year.findData(2020) == -1  # held back while someone types
+    monkeypatch.setattr(panel, "_is_typing_year", lambda: False)
+    panel._year_typed()
+    assert panel.year.findData(2020) > 0
 
 
 # ---------------------------------------------------------------- thumbnails after an edit

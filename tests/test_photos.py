@@ -206,6 +206,25 @@ def test_percentile():
     assert filters.percentile([], 10) is None
 
 
+@pytest.mark.parametrize("text, year", [
+    ("2019", 2019), ("  2019 ", 2019), ("2024   (1,234)", 2024), ("2019   (no photos)", 2019),
+    ("19", 2019), ("'98", 1998), ("all", None), ("All years", None),
+])
+def test_parse_year_reads_what_people_type(text, year):
+    assert filters.parse_year(text, today=date(2026, 12, 10)) == year
+
+
+@pytest.mark.parametrize("text", ["banana", "201", "20190", "1066", "2200", "(2019)", ""])
+def test_parse_year_refuses_what_isnt_a_year(text):
+    with pytest.raises(ValueError):
+        filters.parse_year(text, today=date(2026, 12, 10))
+
+
+def test_parse_year_two_digits_never_land_in_the_future():
+    assert filters.parse_year("27", today=date(2026, 12, 10)) == 1927
+    assert filters.parse_year("26", today=date(2026, 12, 10)) == 2026
+
+
 # ---------------------------------------------------------------- thumbnails, blur, look-alikes
 
 def test_thumbnail_cache_and_analysis(lib, tmp_path):
