@@ -22,6 +22,11 @@ self-test, and puts a **Hearth** shortcut on the Desktop.
 
 Needs Python 3.10 or newer (3.12 is the safest choice).
 
+If setup stops, it says at which step and why, and shows the end of its log. Everything
+it did is kept in `install_log.txt` (and the download details in `install_pip_log.txt`)
+in the Hearth folder: send those to get help. Running the installer again is always safe;
+it repairs a damaged setup.
+
 If Hearth doesn't open after installing, double-click **Start Hearth - show errors.bat**:
 it starts Hearth in a window that shows what went wrong.
 

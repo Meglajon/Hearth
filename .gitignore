@@ -4,3 +4,5 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 selftest_output/
+install_log.txt
+install_pip_log.txt
