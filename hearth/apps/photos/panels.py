@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdi
                                QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
                                QTimeEdit, QVBoxLayout, QWidget)
 
+from ...core.layout import ElidedLabel, flow_bar
 from .filters import FilterSpec
 from .meta import PhotoMeta
 from .video import VIDEO_OK, VideoPlayer
@@ -46,6 +47,11 @@ def parse_hhmm(text: str, default: time) -> time:
         return time(int(h), int(m))
     except Exception:
         return default
+
+
+def _year_text(year: int, count: int) -> str:
+    """How a year shows in the Year list: '2024   (1,234)'."""
+    return f"{year}   ({count:,})"
 
 
 # ---------------------------------------------------------------- work pattern
@@ -535,13 +541,22 @@ class FilterPanel(QScrollArea):
 
     # ---- year stepping
     def set_years(self, counts: Dict[int, int]) -> None:
-        """The years that have photos, with how many in each, for the Year list."""
+        """The years that have photos, with how many in each, for the Year list.
+
+        Called about once a second while a folder loads: when the years are the same as
+        before only the counts are updated, so an open list isn't rebuilt under the mouse.
+        """
+        years = sorted(counts, reverse=True)
         self._quiet = True
         try:
-            self.year.clear()
-            self.year.addItem(ALL_YEARS, None)
-            for y in sorted(counts, reverse=True):
-                self.year.addItem(f"{y}   ({counts[y]:,})", y)
+            if years == [self.year.itemData(i) for i in range(1, self.year.count())]:
+                for i, y in enumerate(years, start=1):
+                    self.year.setItemText(i, _year_text(y, counts[y]))
+            else:
+                self.year.clear()
+                self.year.addItem(ALL_YEARS, None)
+                for y in years:
+                    self.year.addItem(_year_text(y, counts[y]), y)
         finally:
             self._quiet = False
         self._sync_year()
@@ -839,17 +854,14 @@ class Viewer(QWidget):
         col = QVBoxLayout(self)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
-        bar = QWidget()
-        bar.setObjectName("toolbar")
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(8, 6, 8, 6)
+        bar, row = flow_bar("toolbar")          # wraps on a small screen
         back = QPushButton("←  Back to grid (Esc)")
         back.clicked.connect(lambda *_: self.closed.emit())
         prev_btn = QPushButton("◀")
         next_btn = QPushButton("▶")
         prev_btn.clicked.connect(lambda *_: self.step.emit(-1))
         next_btn.clicked.connect(lambda *_: self.step.emit(1))
-        self.title = QLabel()
+        self.title = ElidedLabel("", max_width=520, min_width=120)
         self.title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         keep = QPushButton("✓ Keep (K)")
         keep.setObjectName("keep")
@@ -874,7 +886,7 @@ class Viewer(QWidget):
         row.addWidget(back)
         row.addWidget(prev_btn)
         row.addWidget(next_btn)
-        row.addWidget(self.title, 1)
+        row.addWidget(self.title)
         row.addWidget(keep)
         row.addWidget(reject)
         row.addWidget(clear)

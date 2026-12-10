@@ -273,6 +273,8 @@ class MailWidget(QWidget):
         self.stop_btn.setVisible(False)
         self.account_label = QLabel("")
         self.account_label.setObjectName("muted")
+        self.account_label.setWordWrap(True)      # a long status mustn't widen the window
+        self.account_label.setMinimumWidth(160)
         self.progress = QProgressBar()
         self.progress.setFixedWidth(180)
         self.progress.setVisible(False)

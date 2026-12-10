@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget, Q
                                QVBoxLayout, QWidget)
 
 from . import APP_NAME, __version__
+from .core.layout import fit_to_screen
 from .core.paths import data_dir
 from .core.settings import Settings
 from .core.subapp import SubApp, discover
@@ -96,6 +97,7 @@ class MainWindow(QMainWindow):
                 self.setGeometry(*[int(v) for v in geo])
             except Exception:
                 pass
+        fit_to_screen(self)             # a size saved on a bigger monitor may not fit this one
         if settings.get("shell.maximized", True):
             self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
 

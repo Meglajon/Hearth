@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QMessageBox, QProgressBar, QProgressDialog, QPushButton, QSlider,
                                QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
+from ...core.layout import ElidedLabel, flow_bar, keep_together
 from ...core.paths import pictures_dir
 from . import dupes, edit, filters, imaging, montage, ops
 from .catalog import Catalog
@@ -210,10 +211,9 @@ class PhotosWidget(QWidget):
         col.setSpacing(0)
 
         # ---- toolbar
-        bar = QWidget()
-        bar.setObjectName("toolbar")
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(8, 6, 8, 6)
+        # buttons wrap onto a second row on a small screen instead of pushing the
+        # window wider than the screen
+        bar, row = flow_bar("toolbar")
         self.open_btn = QPushButton("Open folder…")
         self.open_btn.setObjectName("primary")
         self.recent_btn = QToolButton()
@@ -224,7 +224,7 @@ class PhotosWidget(QWidget):
         self.subfolders = QCheckBox("Include subfolders")
         self.subfolders.setChecked(bool(self.settings.get("recursive", True)))
         self.rescan_btn = QPushButton("Rescan")
-        self.folder_label = QLabel("No folder open")
+        self.folder_label = ElidedLabel("No folder open", max_width=340)
         self.folder_label.setObjectName("muted")
         self.progress = QProgressBar()
         self.progress.setFixedWidth(150)
@@ -244,7 +244,7 @@ class PhotosWidget(QWidget):
         row.addWidget(self.recent_btn)
         row.addWidget(self.subfolders)
         row.addWidget(self.rescan_btn)
-        row.addWidget(self.folder_label, 1)
+        row.addWidget(self.folder_label)
         row.addWidget(self.progress)
         self.show_filters = QPushButton("Filters")
         self.show_details = QPushButton("Details")
@@ -256,8 +256,7 @@ class PhotosWidget(QWidget):
             row.addWidget(b)
         row.addWidget(self.search)
         row.addWidget(self.sort)
-        row.addWidget(QLabel("Size"))
-        row.addWidget(self.zoom)
+        row.addWidget(keep_together(QLabel("Size"), self.zoom))
         col.addWidget(bar)
 
         # ---- results banner (duplicates / similar)
@@ -382,10 +381,7 @@ class PhotosWidget(QWidget):
         self.count_label.setObjectName("muted")
         col.addWidget(self.count_label)
 
-        act = QWidget()
-        act.setObjectName("actionbar")
-        arow = QHBoxLayout(act)
-        arow.setContentsMargins(8, 6, 8, 8)
+        act, arow = flow_bar("actionbar", (8, 6, 8, 8))
         self.keep_btn = QPushButton("✓ Keep (K)")
         self.keep_btn.setObjectName("keep")
         self.reject_btn = QPushButton("✕ Reject (X)")
@@ -441,20 +437,18 @@ class PhotosWidget(QWidget):
         arow.addWidget(self.reject_btn)
         arow.addWidget(self.clear_btn)
         arow.addSpacing(10)
-        arow.addWidget(self.rotate_left_btn)
-        arow.addWidget(self.rotate_right_btn)
+        arow.addWidget(keep_together(self.rotate_left_btn, self.rotate_right_btn))
         arow.addSpacing(10)
         arow.addWidget(self.select_all_btn)
         arow.addSpacing(18)
-        arow.addWidget(QLabel("Photo book:"))
-        arow.addWidget(self.book_combo)
+        arow.addWidget(keep_together(QLabel("Photo book:"), self.book_combo))
         arow.addWidget(self.book_new)
         arow.addWidget(self.book_btn)
         arow.addSpacing(10)
         arow.addWidget(self.move_btn)
         arow.addWidget(self.montage_btn)
         arow.addWidget(self.tools_btn)
-        arow.addStretch(1)
+        arow.addSpacing(18)
         arow.addWidget(self.delete_btn)
         col.addWidget(act)
 
@@ -639,19 +633,24 @@ class PhotosWidget(QWidget):
 
     def _library_changed(self, keep_view: bool = False) -> None:
         cams: Dict[str, int] = {}
+        for m in self.items.values():
+            cams[m.camera] = cams.get(m.camera, 0) + 1
+        self.filter.set_cameras(cams)
+        self._update_dates()
+        self._refresh(keep_view=keep_view)
+
+    def _update_dates(self) -> None:
+        """Fill the Year list and the date boxes' range from the photos read so far."""
         years: Dict[int, int] = {}
         first = last = None
         for m in self.items.values():
-            cams[m.camera] = cams.get(m.camera, 0) + 1
             if m.taken:                             # every dated photo, so "all" really is all
                 d = m.taken.date()
                 years[d.year] = years.get(d.year, 0) + 1
                 first = d if first is None or d < first else first
                 last = d if last is None or d > last else last
-        self.filter.set_cameras(cams)
         self.filter.set_years(years)
         self.filter.set_date_span(first, last)
-        self._refresh(keep_view=keep_view)
 
     # ================================================================ filtering
     def _schedule_refresh(self, *_args) -> None:
@@ -684,6 +683,7 @@ class PhotosWidget(QWidget):
         if self.grid.verticalScrollBar().isSliderDown() or self.pages.currentIndex() == 1:
             self._bg_timer.start()                  # you're dragging the scrollbar: try again shortly
             return
+        self._update_dates()                        # years can be stepped through while loading
         self._refresh(keep_view=True)
 
     def _visible_anchor(self):

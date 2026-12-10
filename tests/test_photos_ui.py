@@ -128,3 +128,14 @@ def test_old_thumbnail_arriving_after_a_rotation_is_ignored(app, tmp_path):
         assert img is not None and img.height() > img.width()
     finally:
         store.shutdown()
+
+
+def test_year_counts_update_without_rebuilding_the_list(panel):
+    panel.show_year(2024)
+    panel.set_years({2023: 9, 2024: 4, 2026: 2})       # more photos read, same years
+    assert panel.year.itemText(panel.year.findData(2024)).startswith("2024")
+    assert "(4)" in panel.year.itemText(panel.year.findData(2024))
+    assert panel.chosen_year() == 2024                 # still showing the same year
+    panel.set_years({2022: 1, 2023: 9, 2024: 4, 2026: 2})   # a new year turned up
+    assert panel.year.findData(2022) > 0
+    assert panel.chosen_year() == 2024
