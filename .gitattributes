@@ -1,3 +1,5 @@
-# Windows batch files must keep Windows line endings, or cmd.exe misreads them
-*.bat text eol=crlf
+# Windows batch files are stored exactly as they are, with Windows (CRLF) line endings:
+# cmd.exe can misread labels in a batch file with Unix line endings, and a GitHub
+# "Download ZIP" may not convert them.
+*.bat -text
 *.sh  text eol=lf
