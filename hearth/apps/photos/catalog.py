@@ -5,6 +5,7 @@ only happens once per file.  A file is re-read when its size or modified time ch
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,10 @@ CREATE TABLE IF NOT EXISTS collection_items(
     PRIMARY KEY(collection, src)
 );
 """
+
+# A photo added to a photo book while its drive was unplugged is kept with this as its
+# destination until it has been copied ("collected").
+WAITING = ""
 
 _COLS = ("path, size, mtime, taken, date_source, time_known, width, height, make, model, "
          "lat, lon, kind, origin, flag, sharp, dhash")
@@ -76,6 +81,18 @@ class Catalog:
         cur = self.db.execute(
             f"SELECT {_COLS} FROM photos WHERE substr(path, 1, ?) = ?", (len(root), root))
         return {r[0]: _row_to_meta(r) for r in cur}
+
+    def get(self, path: str) -> Optional[PhotoMeta]:
+        """The saved details of one photo, or None if the catalog doesn't know it."""
+        row = self.db.execute(f"SELECT {_COLS} FROM photos WHERE path=?", (path,)).fetchone()
+        return _row_to_meta(row) if row else None
+
+    def has_photos_under(self, root: str) -> bool:
+        """True when the catalog knows at least one photo inside `root`."""
+        prefix = root if root.endswith(("/", "\\")) else root + os.sep
+        cur = self.db.execute("SELECT 1 FROM photos WHERE substr(path, 1, ?) = ? LIMIT 1",
+                              (len(prefix), prefix))
+        return cur.fetchone() is not None
 
     def by_signature(self) -> Dict[tuple, PhotoMeta]:
         """(file name, size) -> details, for every file seen anywhere before.
@@ -133,13 +150,33 @@ class Catalog:
         cur = self.db.execute("SELECT src FROM collection_items WHERE collection=?", (collection,))
         return {r[0] for r in cur}
 
+    def collection_wait(self, collection: str, sources: Iterable[str]) -> None:
+        """Add photos to a photo book, to be copied once their drive is plugged in.
+        Photos already in the book are left as they are."""
+        self.db.executemany(
+            "INSERT OR IGNORE INTO collection_items(collection, src, dest) VALUES (?,?,?)",
+            [(collection, s, WAITING) for s in sources])
+        self.db.commit()
+
+    def collection_waiting(self) -> Dict[str, List[str]]:
+        """Photo book folder -> the photos waiting to be copied into it."""
+        out: Dict[str, List[str]] = {}
+        cur = self.db.execute("SELECT collection, src FROM collection_items WHERE dest=? "
+                              "ORDER BY collection, src", (WAITING,))
+        for book, src in cur:
+            out.setdefault(book, []).append(src)
+        return out
+
     def collection_remove_missing(self, collection: str, existing_dests: Set[str]) -> None:
+        """Forget copies that were deleted from the photo book's folder (photos still
+        waiting to be copied are kept)."""
         cur = self.db.execute(
             "SELECT src, dest FROM collection_items WHERE collection=?", (collection,))
-        gone = [(collection, s) for s, d in cur if d not in existing_dests]
+        gone = [(collection, s) for s, d in cur if d != WAITING and d not in existing_dests]
         self.db.executemany("DELETE FROM collection_items WHERE collection=? AND src=?", gone)
         self.db.commit()
 
     def collection_dests(self, collection: str) -> List[str]:
-        cur = self.db.execute("SELECT dest FROM collection_items WHERE collection=?", (collection,))
+        cur = self.db.execute("SELECT dest FROM collection_items WHERE collection=? AND dest!=?",
+                              (collection, WAITING))
         return [r[0] for r in cur]

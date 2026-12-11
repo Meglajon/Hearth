@@ -153,6 +153,25 @@ file name and size, e.g. your Desktop photos copied onto a backup) is recognised
 not read again, and shares its thumbnail. You can keep browsing while it works: the
 grid stays where you are and keeps your selection as new photos arrive.
 
+### Browsing without the drive plugged in
+
+Once a folder has been opened and its previews saved (the bottom line says *"previews
+saved, so you can look through them even with the drive unplugged"*), you can unplug
+the drive and carry on:
+
+* Open the folder as usual (Hearth reopens the last one by itself, and **Recent** marks
+  it *drive not plugged in*). A blue bar says you're looking at saved previews.
+* Flick through, filter, mark Keep / Reject, and press **C** to add photos to a photo
+  book. They get the blue **B** straight away, but nothing is copied yet.
+* Plug the drive back in. Hearth notices within a few seconds, checks for new photos,
+  and the blue bar offers **Collect now**: press it and the photos you picked are copied
+  into their photo books at full size.
+* Anything that needs the photo itself (rotating, straightening, deleting, moving,
+  montages, opening in another program, playing videos) asks you to plug the drive in.
+
+The previews are small (400 pixels across), good for choosing but a little soft in the
+big viewer. They're kept on the laptop, about 1.5 GB for 60,000 photos.
+
 ### The power filter
 
 All the boxes combine (AND): dates, days of the week, time of day, bank holidays,
@@ -187,6 +206,8 @@ never matches a time filter.
 **Copy selected → book**) to *copy* them there; originals stay put. Copies are named
 by date taken so they sort in order in photo-book software. A blue **B** badge marks
 photos already in the current book, and **Book → Not in this photo book** hides them.
+Photos added while their drive is unplugged wait until you press **Collect now** (see
+*Browsing without the drive plugged in*).
 
 ### Also in Tools ▾
 

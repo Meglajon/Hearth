@@ -126,13 +126,22 @@ class Viewer(QWidget):
         self.is_video = False
 
     def show_photo(self, meta: PhotoMeta, quick: Optional[QImage], position: str,
-                   in_book: bool) -> None:
+                   in_book: bool, is_offline: bool = False, missing_text: str = "") -> None:
+        """Show one photo: `quick` (its thumbnail) at once, the full picture when
+        set_full_image() brings it. Offline, the thumbnail is all there is, and
+        `missing_text` is shown when there isn't one."""
         self.path = meta.path
         mark = {1: "   ✓ KEEP", -1: "   ✕ REJECT"}.get(meta.flag, "")
         when = meta.taken.strftime("%A %d %B %Y, %H:%M") if meta.taken else ""
         book = "   [in photo book]" if in_book else ""
-        self.title.setText(f"  {position}     {meta.name}     {when}{mark}{book}")
+        saved = "   (saved preview - drive not plugged in)" if is_offline else ""
+        self.title.setText(f"  {position}     {meta.name}     {when}{mark}{book}{saved}")
         self.is_video = meta.kind == "video"
+        if is_offline:
+            self.stop_video()
+            self.stack.setCurrentWidget(self.canvas)
+            self.canvas.set_image(quick, missing_text or "Loading…")
+            return
         if self.is_video and self.player is not None:
             self.stack.setCurrentWidget(self.player)
             self.player.load(meta.path, autoplay=True)

@@ -221,6 +221,11 @@ class ThumbStore(QObject):
         if self.videos is not None:
             self.videos.cancel(path)
 
+    def retry_failed(self) -> None:
+        """Try again the thumbnails that couldn't be made, e.g. because their drive was
+        unplugged and has just come back."""
+        self._failed.clear()
+
     def pending_count(self) -> int:
         return len(self._pending)
 

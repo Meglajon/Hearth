@@ -9,19 +9,21 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from PySide6.QtCore import (QItemSelection, QItemSelectionModel, QPoint, Qt, QThread, QTimer, QUrl,
                             Signal)
 from PySide6.QtGui import QDesktopServices, QImage, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog,
-                               QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu,
+                               QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QMessageBox, QProgressBar, QProgressDialog, QPushButton, QSlider,
                                QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ...core.layout import ElidedLabel, flow_bar, keep_together
 from ...core.paths import pictures_dir
-from . import dupes, edit, filters, imaging, montage, ops
+from ...core.progress import run_chunked
+from ...core.text import human_size
+from . import dupes, edit, filters, imaging, montage, offline, ops
 from .catalog import Catalog
 from .filters import distance_m
 from .grid import TILE_DEFAULT, TILE_MAX, TILE_MIN, GridView, PhotoDelegate, PhotoModel
@@ -31,6 +33,8 @@ from .viewer import ImageCanvas, Viewer
 from .straighten import StraightenDialog
 from .thumbs import ThumbStore, pil_to_qimage
 from .video import VIDEO_OK, VideoPlayer
+from .view_books import BooksMixin
+from .view_offline import OfflineMixin
 
 log = logging.getLogger("hearth.photos")
 
@@ -48,35 +52,6 @@ Ctrl + mouse wheel, or Ctrl + / Ctrl - &nbsp;- change thumbnail size<br><br>
 ← → or mouse wheel - previous / next &nbsp;·&nbsp; X, K, U, C - as above, then moves to the next photo<br>
 Esc or Enter - back to the grid<br><br>
 Nothing is deleted until you press <b>Delete rejected…</b>, and then files go to the Recycle Bin."""
-
-
-def human_size(n: float) -> str:
-    for unit in ("bytes", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n:,.0f} {unit}" if unit in ("bytes", "KB") else f"{n:,.1f} {unit}"
-        n /= 1024
-    return f"{n:,.1f} GB"
-
-
-def run_chunked(parent, title: str, items: list, step: Callable[[list], None], chunk: int = 8) -> bool:
-    """Run step() over items in small chunks with a progress dialog. False if cancelled."""
-    if not items:
-        return True
-    dlg = QProgressDialog(title, "Cancel", 0, len(items), parent)
-    dlg.setWindowTitle("Hearth")
-    dlg.setWindowModality(Qt.WindowModality.WindowModal)
-    dlg.setMinimumDuration(500)
-    cancelled = False
-    for i in range(0, len(items), chunk):
-        if dlg.wasCanceled():
-            cancelled = True
-            break
-        step(items[i:i + chunk])
-        dlg.setValue(min(i + chunk, len(items)))
-        QApplication.processEvents()
-    dlg.setValue(len(items))
-    dlg.close()
-    return not cancelled
 
 
 class ScanThread(QThread):
@@ -135,7 +110,10 @@ class ScanThread(QThread):
                 self.done.emit(self.token)
 
 
-class PhotosWidget(QWidget):
+class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
+    """The Photos screen. Photo books are in view_books.py, browsing without the drive in
+    view_offline.py."""
+
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
         self.ctx = ctx
@@ -145,6 +123,7 @@ class PhotosWidget(QWidget):
         self.pattern = WorkPattern(self.settings)
 
         self.root = ""
+        self.is_offline = False                  # the library's drive is unplugged
         self.items: Dict[str, PhotoMeta] = {}
         self.scan: Optional[ScanThread] = None
         self.book = ""
@@ -195,8 +174,9 @@ class PhotosWidget(QWidget):
 
         self._load_books()
         last = self.settings.get("last_root", "")
-        if last and os.path.isdir(last):
+        if last and (os.path.isdir(last) or self.catalog.has_photos_under(last)):
             QTimer.singleShot(0, lambda: self.open_folder(last))
+        QTimer.singleShot(0, self._update_drive_bar)
 
     # ================================================================ UI
     def _build_ui(self) -> None:
@@ -373,6 +353,7 @@ class PhotosWidget(QWidget):
         fb.addWidget(self.filter_bar_label, 1)
         fb.addWidget(self.filter_bar_clear)
         self.filter_bar.setVisible(False)
+        col.addWidget(self._build_drive_bar())
         col.addWidget(self.filter_bar)
         col.addWidget(split, 1)
 
@@ -526,12 +507,14 @@ class PhotosWidget(QWidget):
     # ================================================================ folders
     def _rebuild_recent(self) -> None:
         self.recent_menu.clear()
-        recent = [p for p in self.settings.get("recent", []) if os.path.isdir(p)]
+        recent = offline.recent_folders(self.settings.get("recent", []),
+                                        self.catalog.has_photos_under)
         if not recent:
             a = self.recent_menu.addAction("(nothing yet)")
             a.setEnabled(False)
-        for p in recent:
-            _menu_item(self.recent_menu, p, lambda *_, p=p: self.open_folder(p))
+        for p, is_reachable in recent:
+            label = p if is_reachable else f"{p}   (drive not plugged in - saved previews)"
+            _menu_item(self.recent_menu, label, lambda *_, p=p: self.open_folder(p))
 
     def choose_folder(self) -> None:
         start = self.root or str(pictures_dir())
@@ -550,7 +533,8 @@ class PhotosWidget(QWidget):
 
     def open_folder(self, folder: str) -> None:
         folder = os.path.normpath(folder)
-        if not os.path.isdir(folder):
+        is_reachable = os.path.isdir(folder)
+        if not is_reachable and not self.catalog.has_photos_under(folder):
             QMessageBox.warning(self, "Photos", f"That folder can't be found:\n{folder}")
             return
         self._stop_scan()
@@ -563,6 +547,11 @@ class PhotosWidget(QWidget):
         self.settings.set("recent", recent[:8])
         self._rebuild_recent()
         self.centre.setCurrentWidget(self.grid)
+        if not is_reachable:
+            self._open_offline(folder)
+            return
+        if self.is_offline:
+            self._set_offline(False)
 
         prefix = folder if folder.endswith(os.sep) else folder + os.sep
         cached = self.catalog.load_under(prefix)
@@ -590,6 +579,9 @@ class PhotosWidget(QWidget):
         if token != self._scan_token:
             return
         cached = self._cached
+        if not offline.is_reachable(self.root):
+            self._drive_gone()  # unplugged while listing: an empty list doesn't mean deleted
+            return
         gone = [p for p in cached if p not in files]
         if gone and self.subfolders.isChecked():
             self.catalog.remove(gone)           # deleted outside Hearth
@@ -631,6 +623,7 @@ class PhotosWidget(QWidget):
         for m in self.items.values():           # warm the cache in the background
             if self.thumbs.peek(m.path) is None:
                 self.thumbs.request(m, urgent=False)
+        self._update_drive_bar()                # photos waiting to be collected?
 
     def _library_changed(self, keep_view: bool = False) -> None:
         cams: Dict[str, int] = {}
@@ -846,7 +839,7 @@ class PhotosWidget(QWidget):
             self.side_canvas.set_image(None, "")
             self.info_label.setText("Select a photo to see its details.")
             return
-        if m.kind == "video" and self.side_player is not None:
+        if m.kind == "video" and self.side_player is not None and not self.is_offline:
             if self.side_player.path != m.path:
                 self.side_player.release()
                 self.side_stack.setCurrentWidget(self.side_canvas)
@@ -913,6 +906,8 @@ class PhotosWidget(QWidget):
             img = self.thumbs.peek(path)
             if img is not None:
                 self.side_canvas.set_image(img)
+        elif self.is_offline and self.pages.currentIndex() == 1 and self.viewer.path == path:
+            self._show_in_viewer()              # its saved preview has just been read
 
     def _analysed(self, path: str, sharp, dhash) -> None:
         m = self.items.get(path)
@@ -927,12 +922,14 @@ class PhotosWidget(QWidget):
             self.catalog.commit()
         pending = self.thumbs.pending_count()
         if pending > 20 and self.scan is not None and not self.scan.isRunning():
-            self.ctx.set_status(f"Preparing thumbnails in the background… {pending:,} to go "
-                                "(you can carry on working)")
+            self.ctx.set_status(f"Saving previews in the background… {pending:,} to go (you "
+                                "can carry on working; when it's done you can browse without "
+                                "the drive)")
             self._was_preparing = True
         elif pending == 0 and self._was_preparing:
             self._was_preparing = False
-            self.ctx.set_status(f"{len(self.items):,} photos and videos · thumbnails ready")
+            self.ctx.set_status(f"{len(self.items):,} photos and videos · previews saved, so "
+                                "you can look through them even with the drive unplugged")
 
     # ================================================================ zoom
     def set_zoom(self, tile: int) -> None:
@@ -1075,6 +1072,8 @@ class PhotosWidget(QWidget):
 
     def open_montage(self):
         from .montage_dialog import MontageDialog
+        if self._needs_drive("make a montage (it needs the full-size photos)"):
+            return None
         pool, text = self.montage_pool()
         if not [m for m in pool if m.kind == "image"]:
             QMessageBox.information(self, "Photo montage", "There are no photos to use - open a "
@@ -1118,6 +1117,8 @@ class PhotosWidget(QWidget):
         self._repaint(m.path)
 
     def _rotate(self, metas: List[PhotoMeta], clockwise: bool) -> bool:
+        if self._needs_drive("rotate photos"):
+            return False
         photos = [m for m in metas if m.kind == "image"]
         if not photos:
             self.ctx.set_status("Videos can't be rotated here - only photos.")
@@ -1172,6 +1173,8 @@ class PhotosWidget(QWidget):
         if m is None:
             self.ctx.set_status("Select a photo first.")
             return False
+        if self._needs_drive("straighten photos"):
+            return False
         if m.kind != "image":
             self.ctx.set_status("Only photos can be straightened, not videos.")
             return False
@@ -1225,6 +1228,8 @@ class PhotosWidget(QWidget):
             if confirm:
                 QMessageBox.information(self, "Photos", "Nothing is marked Reject.")
             return 0
+        if self._needs_drive("delete photos"):
+            return 0
         self.release_videos()
         size = human_size(sum(m.size for m in rejected))
         use_bin = ops.recycle_bin_available()
@@ -1265,132 +1270,13 @@ class PhotosWidget(QWidget):
         self.last_delete_report = (removed, failed, went["where"])
         return len(removed)
 
-    # ================================================================ photo books
-    def _load_books(self) -> None:
-        books = [b for b in self.settings.get("books", []) if os.path.isdir(b)]
-        self.settings.set("books", books)
-        self.book_combo.clear()
-        for b in books:
-            self.book_combo.addItem(os.path.basename(b) or b, b)
-            self.book_combo.setItemData(self.book_combo.count() - 1, b, Qt.ItemDataRole.ToolTipRole)
-        if not books:
-            self.book_combo.addItem("(none yet - click New)", "")
-        current = self.settings.get("book", "")
-        idx = self.book_combo.findData(current) if current in books else (0 if books else -1)
-        if idx >= 0:
-            self.book_combo.setCurrentIndex(idx)
-        self._set_book(self.book_combo.currentData() or "")
-
-    def _book_chosen(self, index: int) -> None:
-        self._set_book(self.book_combo.itemData(index) or "")
-        if self.filter.uses_book():
-            self._refresh()
-
-    def _set_book(self, folder: str) -> None:
-        self.book = folder
-        self.settings.set("book", folder)
-        if folder and os.path.isdir(folder):
-            existing = {os.path.join(folder, n) for n in os.listdir(folder)}
-            self.catalog.collection_remove_missing(folder, existing)
-            self.book_sources = self.catalog.collection_sources(folder)
-        else:
-            self.book_sources = set()
-        self.delegate.in_book = self.book_sources
-        self.grid.viewport().update()
-        self.book_btn.setToolTip(f"Copies go to: {folder}" if folder else "Create a photo book first")
-
-    def _add_book(self, folder: str) -> None:
-        books = [b for b in self.settings.get("books", []) if b != folder]
-        self.settings.set("books", [folder] + books)
-        self.settings.set("book", folder)
-        self._load_books()
-
-    def new_book(self) -> bool:
-        name, ok = QInputDialog.getText(self, "New photo book", "Name for the photo book "
-                                        "(a folder with this name is created):")
-        name = (name or "").strip().strip(". ")
-        if not ok or not name:
-            return False
-        for ch in '\\/:*?"<>|':
-            name = name.replace(ch, "-")
-        base = self.settings.get("books_base", "")
-        if not base or not os.path.isdir(base):
-            suggested = os.path.join(str(pictures_dir()), "Photo Books")
-            try:
-                os.makedirs(suggested, exist_ok=True)
-            except OSError:
-                suggested = str(pictures_dir())
-            base = QFileDialog.getExistingDirectory(
-                self, "Where should photo-book folders be kept? (asked once)", suggested)
-            if not base:
-                return False
-            base = os.path.normpath(base)
-            self.settings.set("books_base", base)
-        folder = os.path.join(base, name)
-        try:
-            os.makedirs(folder, exist_ok=True)
-        except OSError as e:
-            QMessageBox.warning(self, "Photos", f"Couldn't create the folder:\n{e}")
-            return False
-        self._add_book(folder)
-        self.ctx.set_status(f"Photo book '{name}' ready: {folder}")
-        return True
-
-    def use_existing_book(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Choose the photo book's folder",
-                                                  self.book or str(pictures_dir()))
-        if folder:
-            self._add_book(os.path.normpath(folder))
-
-    def open_book_folder(self) -> None:
-        if self.book and os.path.isdir(self.book):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self.book))
-
-    def copy_to_book(self, metas: Optional[List[PhotoMeta]] = None) -> int:
-        metas = self._selected() if metas is None else metas
-        if not metas:
-            self.ctx.set_status("Select one or more photos first.")
-            return 0
-        if not self.book or not os.path.isdir(self.book):
-            if not self.new_book():
-                return 0
-        todo = [m for m in metas if m.path not in self.book_sources]
-        skipped = len(metas) - len(todo)
-        prefix = ({m.path: m.taken for m in todo if m.taken}
-                  if self.act_date_names.isChecked() else None)
-        done: List[Tuple[str, str]] = []
-        failed: List[Tuple[str, str]] = []
-
-        def step(chunk: List[PhotoMeta]) -> None:
-            d, f = ops.copy_to([m.path for m in chunk], self.book, date_prefix=prefix)
-            done.extend(d)
-            failed.extend(f)
-
-        run_chunked(self, f"Copying {len(todo):,} photos to the photo book…", todo, step)
-        if done:
-            self.catalog.collection_add(self.book, done)
-            self.book_sources.update(s for s, _ in done)
-            for s, _ in done:
-                self._repaint(s)
-        name = os.path.basename(self.book)
-        msg = f"{len(done):,} copied to '{name}' ({len(self.book_sources):,} in the book)."
-        if skipped:
-            msg += f" {skipped:,} were already in it."
-        if failed:
-            msg += f" {len(failed)} failed."
-            QMessageBox.warning(self, "Photos", "Some photos couldn't be copied:\n" +
-                                "\n".join(f"{os.path.basename(p)}: {e}" for p, e in failed[:8]))
-        self.ctx.set_status(msg)
-        self._update_info()
-        if self.filter.uses_book():
-            self._schedule_refresh()
-        return len(done)
-
     # ================================================================ moving
     def move_selected(self, dest: str = "") -> None:
         metas = self._selected()
         if not metas:
             self.ctx.set_status("Select one or more photos first.")
+            return
+        if self._needs_drive("move photos"):
             return
         if not dest:
             dest = QFileDialog.getExistingDirectory(self, f"Move {len(metas):,} files to…",
@@ -1441,7 +1327,7 @@ class PhotosWidget(QWidget):
     # ================================================================ duplicates
     def find_exact_duplicates(self) -> None:
         metas = list(self.items.values())
-        if not metas:
+        if not metas or self._needs_drive("compare the files"):
             return
         dlg = QProgressDialog("Comparing files…", "", 0, 0, self)
         dlg.setCancelButton(None)
@@ -1531,15 +1417,21 @@ class PhotosWidget(QWidget):
         if m is None:
             self.close_viewer()
             return
-        self.viewer.show_photo(m, self.thumbs.peek(m.path),
-                               f"{self.viewer_row + 1:,} / {len(self.model.items):,}",
-                               m.path in self.book_sources)
+        position = f"{self.viewer_row + 1:,} / {len(self.model.items):,}"
+        if self.is_offline:
+            missing = ("No saved preview of this one yet.\nPlug the drive in to see it."
+                       if self.thumbs.failed(m.path) else "")
+            self.viewer.show_photo(m, self.thumbs.get(m), position, m.path in self.book_sources,
+                                   is_offline=True, missing_text=missing)
+            return
+        self.viewer.show_photo(m, self.thumbs.peek(m.path), position, m.path in self.book_sources)
         if m.kind == "image":
             self._preview_timer.start()
 
     def _request_viewer_preview(self) -> None:
         m = self.model.meta_at(self.viewer_row)
-        if m is not None and m.kind == "image" and self.pages.currentIndex() == 1:
+        if (m is not None and m.kind == "image" and self.pages.currentIndex() == 1
+                and not self.is_offline):
             self.thumbs.request_preview(m.path, 2000)
 
     def viewer_step(self, delta: int) -> None:
@@ -1579,6 +1471,8 @@ class PhotosWidget(QWidget):
                 self._show_in_viewer()
             self.viewer.setFocus()
         elif action == "external":
+            if self._needs_drive("open the photo"):
+                return
             if self.viewer.player is not None and self.viewer.player.is_playing():
                 self.viewer.player.toggle()
             QDesktopServices.openUrl(QUrl.fromLocalFile(m.path))
@@ -1626,12 +1520,12 @@ class PhotosWidget(QWidget):
 
     def open_external(self) -> None:
         m = self._current()
-        if m is not None:
+        if m is not None and not self._needs_drive("open the photo"):
             QDesktopServices.openUrl(QUrl.fromLocalFile(m.path))
 
     def reveal(self) -> None:
         m = self._current()
-        if m is None:
+        if m is None or self._needs_drive("show the photo's folder"):
             return
         try:
             if sys.platform.startswith("win"):

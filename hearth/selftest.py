@@ -547,6 +547,9 @@ def _run(work: str, out: str) -> int:
     photos.zoom.setValue(150)
     pump(0.3)
 
+    # ------------------------------------------------------------ browsing with the drive unplugged
+    _offline_checks(photos, lib, check, pump, wait_for, shot, window)
+
     # ------------------------------------------------------------ mail
     window.open_app("mail")
     pump(0.3)
@@ -946,6 +949,50 @@ def _montage_checks(photos, labels, work, check, pump, wait_for, shot) -> None:
     dlg.mode.setCurrentIndex(dlg.mode.findData("calendar"))
     dlg.reject()
     pump(0.3)
+
+
+def _offline_checks(photos, lib, check, pump, wait_for, shot, window) -> None:
+    """Unplug the 'drive' (rename the library), browse and pick photos for the photo book
+    from the saved previews, then plug it back in and collect them at full size."""
+    wait_for(lambda: photos.thumbs.pending_count() == 0, 60)
+    photos.release_videos()
+    count = len(photos.items)
+    unplugged = lib + " (unplugged)"
+    try:
+        os.rename(lib, unplugged)
+    except OSError as e:
+        check("unplug the photo drive", False, str(e))
+        return
+    try:
+        photos._check_drive()
+        pump(0.3)
+        check("drive unplugged: photos still listed", photos.is_offline and len(photos.items) == count
+              and photos.drive_bar.isVisible(), f"{len(photos.items)} of {count}")
+        photos.grid.setCurrentIndex(photos.model.index(0, 0))
+        photos.open_viewer()
+        ok = wait_for(lambda: photos.viewer.canvas.image() is not None, 10)
+        check("drive unplugged: viewer shows the saved preview", ok)
+        shot(window, "5d_photos_offline_viewer.png")
+        photos.close_viewer()
+        before = len(os.listdir(photos.book))
+        picks = [m for m in photos.model.items if m.path not in photos.book_sources
+                 and m.kind == "image"][:2]
+        added = photos.copy_to_book(picks)
+        check("drive unplugged: photos wait for the photo book",
+              added == 2 and len(os.listdir(photos.book)) == before and photos.waiting_count() == 2,
+              f"added {added}, waiting {photos.waiting_count()}")
+        shot(window, "2b_photos_offline.png")
+    finally:
+        os.rename(unplugged, lib)
+    photos._check_drive()
+    wait_for(lambda: not photos.is_offline and photos.scan is not None and photos.scan.isFinished(), 60)
+    pump(0.5)
+    check("drive back: Collect is offered", photos.collect_btn.isVisible(),
+          photos.drive_bar_label.text())
+    collected = photos.collect_waiting()
+    check("drive back: waiting photos collected at full size",
+          collected == 2 and len(os.listdir(photos.book)) == before + 2 and photos.waiting_count() == 0,
+          f"collected {collected}")
 
 
 def _edit_checks(photos, tagged, work, check, pump, wait_for, shot, window) -> None:

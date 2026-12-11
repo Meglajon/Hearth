@@ -47,8 +47,7 @@ Where a new piece of code belongs:
   `fmt`), and no leading underscore once they are shared.
 * Known duplicates to fold together when you next touch them (delete each line once
   done): `_esc` in `apps/mail/view.py` and `apps/photos/view.py`; `key_code` in
-  `apps/photos/panels.py` and `_code` in `apps/photos/grid.py`; `human_size` and
-  `run_chunked` in `apps/photos/view.py` belong in `core/`.
+  `apps/photos/panels.py` and `_code` in `apps/photos/grid.py`.
 
 ## 3. Keep logic and screens apart
 

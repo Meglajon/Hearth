@@ -101,6 +101,7 @@ class PhotoDelegate(QStyledItemDelegate):
         self.show_captions = True
         self.fast = False                       # quick scaling while the zoom slider moves
         self.in_book: Set[str] = set()
+        self.is_offline = False                 # the library's drive is unplugged
         self._scaled: Dict[str, QPixmap] = {}
         self._scaled_key = None
         self._caption_font = QFont()
@@ -179,7 +180,8 @@ class PhotoDelegate(QStyledItemDelegate):
                 self._draw_play(painter, box, small=False)
             elif self.thumbs.failed(m.path):
                 painter.setPen(C_MUTED)
-                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "no preview")
+                text = "not saved yet" if self.is_offline else "no preview"
+                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
         if m.flag == -1:
             painter.fillRect(drawn, QColor(229, 83, 75, 90))
