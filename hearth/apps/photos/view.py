@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 
 from ...core.layout import ElidedLabel, flow_bar, keep_together
 from ...core.paths import pictures_dir
-from ...core.text import human_size
+from ...core.text import escape_html, human_size
 from . import filters, montage, offline
 from .catalog import Catalog
 from .filters import distance_m
@@ -849,12 +849,12 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
             self.side_canvas.set_image(self.thumbs.get(m), "Video" if m.kind == "video" else "Loading…")
         source = {"exif": "camera timestamp", "video": "video timestamp",
                   "filename": "from the file name", "file": "file date only - less reliable"}
-        lines = [f"<b>{_esc(m.name)}</b>"]
+        lines = [f"<b>{escape_html(m.name)}</b>"]
         if m.taken:
             fmt = "%A %d %B %Y, %H:%M:%S" if m.time_known else "%A %d %B %Y (time unknown)"
             lines.append(m.taken.strftime(fmt))
             lines.append(f"<span style='color:#9aa0a8'>{source.get(m.date_source, '')}</span>")
-        lines.append(_esc(m.camera))
+        lines.append(escape_html(m.camera))
         dims = f"{m.width} × {m.height} · " if m.width else ""
         lines.append(f"{dims}{human_size(m.size)}")
         if m.lat is not None:
@@ -871,8 +871,8 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
             lines.append("<span style='color:#4c9aff'>In the current photo book</span>")
         who = self.people_line(m.path)
         if who:
-            lines.append(f"👤 {_esc(who)}")
-        folder = _esc(os.path.dirname(m.path)).replace("\\", "\\\u200b").replace("/", "/\u200b")
+            lines.append(f"👤 {escape_html(who)}")
+        folder = escape_html(os.path.dirname(m.path)).replace("\\", "\\\u200b").replace("/", "/\u200b")
         lines.append(f"<span style='color:#9aa0a8'>{folder}</span>")
         if len(selected) > 1:
             lines.append(f"<br><b>{len(selected):,} selected</b> · "
@@ -981,6 +981,3 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
         self.thumbs.shutdown()
         self.catalog.close()
 
-
-def _esc(text: str) -> str:
-    return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

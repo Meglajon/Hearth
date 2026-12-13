@@ -11,6 +11,7 @@ from .classify import Classifier, Msg, extract_amount
 from .imap_client import GmailClient, since_date
 
 PREVIEW_CATEGORIES = ("insurance", "subscriptions", "bills")
+FLAGS_STEP = 5000          # emails whose read/star state is checked between stop checks
 
 
 def records_to_msgs(recs: List[dict], classifier: Classifier, with_att: Set[int],
@@ -20,7 +21,8 @@ def records_to_msgs(recs: List[dict], classifier: Classifier, with_att: Set[int]
         m = Msg(uid=r["uid"], date=r["date"], from_name=r["from_name"], from_email=r["from_email"],
                 subject=r["subject"], msgid=r["msgid"], thrid=r["thrid"], size=r["size"],
                 has_att=r["uid"] in with_att, promo=r["uid"] in promos, social=r["uid"] in social,
-                unsub=r["unsub"])
+                unsub=r["unsub"], seen=r.get("seen", True), starred=r.get("starred", False),
+                labels=tuple(r.get("labels", ())), to_text=r.get("to", ""))
         m.category = classifier.classify(m.from_name, m.from_email, m.subject)
         m.amount = extract_amount(m.subject)
         out.append(m)
@@ -34,11 +36,14 @@ def run_sync(client: GmailClient, classifier: Classifier, known_uids: Set[int], 
              on_progress: Callable[[str, int, int], None],
              pending_previews: Optional[List[int]] = None,
              preview_limit: int = 800,
-             should_stop: Callable[[], bool] = lambda: False) -> dict:
-    """Download what's new. Returns a summary dict for the GUI."""
+             should_stop: Callable[[], bool] = lambda: False,
+             refresh_flags: Optional[List[int]] = None,
+             on_flags: Optional[Callable[[Dict[int, tuple]], None]] = None) -> dict:
+    """Download what's new, and (for `refresh_flags`) whether emails already here have been
+    read, starred or archived since. Returns a summary dict for the GUI."""
     summary = {"new": 0, "removed_uids": None, "reset": False, "folder": client.folder,
                "uidvalidity": client.uidvalidity, "previews": 0, "stopped": False,
-               "gmail_search": True}
+               "gmail_search": True, "flags": 0}
     if stored_uidvalidity and client.uidvalidity and stored_uidvalidity != client.uidvalidity:
         known_uids = set()                 # Gmail renumbered the mailbox: start again
         summary["reset"] = True
@@ -74,6 +79,22 @@ def run_sync(client: GmailClient, classifier: Classifier, known_uids: Set[int], 
         client.fetch_headers(new_uids[i:i + step], batch=step,
                              on_batch=lambda recs, d, t, base=i: got_headers(
                                  recs, min(base + d, len(new_uids)), len(new_uids)))
+
+    # Read, starred and archived can change on the phone or in Gmail: catch up with those
+    if refresh_flags and on_flags is not None and not summary["reset"]:
+        still_there = summary["window_uids"]
+        wanted = [u for u in refresh_flags if u in still_there]
+
+        def got_flags(states: Dict[int, tuple], done: int, total: int) -> None:
+            on_flags(states)
+            summary["flags"] += len(states)
+            on_progress("Checking what's been read…", done, total)
+
+        for i in range(0, len(wanted), FLAGS_STEP):
+            if should_stop():
+                summary["stopped"] = True
+                return summary
+            client.fetch_flags(wanted[i:i + FLAGS_STEP], on_batch=got_flags)
 
     # Second pass: read the opening text of insurance/subscription/bill emails,
     # which is where amounts and renewal dates live.

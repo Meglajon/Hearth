@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from .imap_client import DRAFT, INBOX, SENT
+
 from .rules import NEGATIVE_PHRASES, merged_categories
 
 
@@ -28,10 +30,28 @@ class Msg:
     snippet: str = ""
     amount: Optional[float] = None
     unsub: bool = False
+    seen: bool = True                   # read
+    starred: bool = False
+    labels: Tuple[str, ...] = ()        # Gmail labels, e.g. ("\\Inbox", "\\Important")
+    to_text: str = ""                   # who it was sent to, names where known
 
     @property
     def sender_label(self) -> str:
         return self.from_name or self.from_email
+
+    @property
+    def is_in_inbox(self) -> bool:
+        return INBOX in self.labels
+
+    @property
+    def is_sent(self) -> bool:
+        """Sent by you (and not also received, as a note to yourself would be)."""
+        return SENT in self.labels and INBOX not in self.labels
+
+    @property
+    def is_draft(self) -> bool:
+        """An unsent draft written in Gmail."""
+        return DRAFT in self.labels
 
 
 # ------------------------------------------------------------------ senders

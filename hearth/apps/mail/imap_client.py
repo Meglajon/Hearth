@@ -1,8 +1,11 @@
-"""Read-only Gmail access over IMAP.
+"""Gmail access over IMAP. No GUI here.
 
 Why IMAP + an app password rather than Google's OAuth API: no Google Cloud
-project to set up, nothing but Python's standard library, and the mailbox is
-opened read-only so this code *cannot* change, send or delete email.
+project to set up, and nothing but Python's standard library.
+
+The mailbox is opened read-only: syncing and reading can't change anything. Only
+`allow_changes()` (called for something the user asked for: mark read, star, archive,
+move to the Bin) opens it for changes, and nothing here ever deletes email for good.
 """
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ import imaplib
 import re
 from datetime import datetime, timedelta
 from email.header import decode_header, make_header
-from email.utils import parseaddr, parsedate_to_datetime
+from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from html import unescape
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -22,6 +25,11 @@ HOST = "imap.gmail.com"
 PORT = 993
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 _HEADER_FIELDS = "FROM TO SUBJECT DATE MESSAGE-ID LIST-UNSUBSCRIBE"
+FLAGS_BATCH = 1000          # messages whose read/star/label state is asked for at once
+
+# Gmail's own labels, as IMAP shows them
+INBOX, SENT, DRAFT, TRASH = "\\Inbox", "\\Sent", "\\Draft", "\\Trash"
+SEEN, FLAGGED = "\\Seen", "\\Flagged"      # read, and starred
 
 
 class MailError(Exception):
@@ -54,6 +62,58 @@ _UID = re.compile(rb"\bUID (\d+)")
 _THRID = re.compile(rb"X-GM-THRID (\d+)")
 _SIZE = re.compile(rb"RFC822\.SIZE (\d+)")
 _INTERNAL = re.compile(rb'INTERNALDATE "([^"]+)"')
+_FLAGS = re.compile(rb"(?<![-\w])FLAGS \(([^)]*)\)")
+_LABELS = re.compile(rb'X-GM-LABELS \(((?:[^()"]|"(?:[^"\\]|\\.)*")*)\)')
+_LABEL_TOKEN = re.compile(rb'"((?:[^"\\]|\\.)*)"|([^\s"]+)')
+
+
+def parse_flags(attrs: bytes) -> Optional[Tuple[bool, bool, Tuple[str, ...]]]:
+    """(is read, is starred, Gmail labels) from FETCH attributes; None without FLAGS."""
+    flags = _FLAGS.search(attrs)
+    if not flags:
+        return None
+    names = flags.group(1).decode("ascii", "replace").split()
+    labels: List[str] = []
+    found = _LABELS.search(attrs)
+    if found:
+        for quoted, bare in _LABEL_TOKEN.findall(found.group(1)):
+            token = quoted.replace(b'\\"', b'"').replace(b"\\\\", b"\\") if quoted else bare
+            labels.append(token.decode("utf-8", "replace"))
+    return SEEN in names, FLAGGED in names, tuple(labels)
+
+
+def parse_flag_items(data: Iterable) -> Dict[int, Tuple[bool, bool, Tuple[str, ...]]]:
+    """uid -> (is read, is starred, labels) from a FETCH (UID FLAGS X-GM-LABELS) answer,
+    whose lines come as plain bytes (or tuples, when a label needed a literal)."""
+    lines: List[bytes] = []
+    joining = False                 # the line before ended in a literal: this continues it
+    for item in data or []:
+        if isinstance(item, tuple) and len(item) >= 2:
+            literal = bytes(item[1] or b"").replace(b"\\", b"\\\\").replace(b'"', b'\\"')
+            text = re.sub(rb"\{\d+\}$", b"", bytes(item[0] or b"")) + b'"' + literal + b'"'
+            if joining:
+                lines[-1] += text
+            else:
+                lines.append(text)
+            joining = True
+        elif isinstance(item, (bytes, bytearray)):
+            if joining and lines:
+                lines[-1] += bytes(item)
+            else:
+                lines.append(bytes(item))
+            joining = False
+    out: Dict[int, Tuple[bool, bool, Tuple[str, ...]]] = {}
+    for line in lines:
+        uid, state = _UID.search(line), parse_flags(line)
+        if uid and state is not None:
+            out[int(uid.group(1))] = state
+    return out
+
+
+def people_text(value: str) -> str:
+    """"Ann, bob@x.com" from an address header: names where given, else addresses."""
+    pairs = getaddresses([value or ""])
+    return ", ".join((name.strip(' "\'') or addr) for name, addr in pairs if name or addr)
 
 
 def _decode_header_value(raw) -> str:
@@ -90,6 +150,10 @@ def parse_header_item(attrs: bytes, literal: bytes) -> Optional[dict]:
     rec["subject"] = _decode_header_value(msg.get("Subject"))
     rec["msgid"] = _decode_header_value(msg.get("Message-ID")).strip("<> ")
     rec["unsub"] = bool(msg.get("List-Unsubscribe"))
+    rec["to"] = people_text(_decode_header_value(msg.get("To")))
+    state = parse_flags(attrs)
+    if state is not None:
+        rec["seen"], rec["starred"], rec["labels"] = state
 
     when: Optional[datetime] = None
     try:
@@ -274,8 +338,9 @@ class GmailClient:
                       on_batch: Optional[Callable[[List[dict], int, int], None]] = None
                       ) -> List[dict]:
         out: List[dict] = []
-        items = f"(UID X-GM-THRID RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS ({_HEADER_FIELDS})])"
-        fallback = f"(UID RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS ({_HEADER_FIELDS})])"
+        items = (f"(UID X-GM-THRID FLAGS X-GM-LABELS RFC822.SIZE INTERNALDATE "
+                 f"BODY.PEEK[HEADER.FIELDS ({_HEADER_FIELDS})])")
+        fallback = f"(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS ({_HEADER_FIELDS})])"
         total = len(uids)
         for i in range(0, total, batch):
             chunk = uids[i:i + batch]
@@ -315,6 +380,48 @@ class GmailClient:
             if on_batch:
                 on_batch(got, min(i + batch, total), total)
         return out
+
+    def fetch_flags(self, uids: List[int], batch: int = FLAGS_BATCH,
+                    on_batch: Optional[Callable[[Dict[int, tuple], int, int], None]] = None
+                    ) -> Dict[int, tuple]:
+        """uid -> (is read, is starred, labels) for these messages, as they are in Gmail now."""
+        out: Dict[int, tuple] = {}
+        total = len(uids)
+        for i in range(0, total, batch):
+            uid_set = ",".join(str(u) for u in uids[i:i + batch])
+            typ, data = self.imap.uid("FETCH", uid_set,
+                                      "(UID FLAGS X-GM-LABELS)" if self.gmail_search else "(UID FLAGS)")
+            if typ != "OK":
+                typ, data = self.imap.uid("FETCH", uid_set, "(UID FLAGS)")
+            got = parse_flag_items(data) if typ == "OK" else {}
+            out.update(got)
+            if on_batch:
+                on_batch(got, min(i + batch, total), total)
+        return out
+
+    # ---- changes (only ever because the user asked)
+    def allow_changes(self) -> None:
+        """Re-open the mailbox so marks, stars and labels can be changed."""
+        typ, data = self.imap.select(self.folder, readonly=False)
+        if typ != "OK":
+            raise MailError(f"Couldn't open the mailbox for changes: {_err_text(data)}")
+
+    def _store(self, uids: Iterable[int], item: str, value: str) -> None:
+        uid_set = ",".join(str(u) for u in uids)
+        if not uid_set:
+            return
+        typ, data = self.imap.uid("STORE", uid_set, item, value)
+        if typ != "OK":
+            raise MailError(f"Gmail didn't accept the change: {_err_text(data)}")
+
+    def set_flag(self, uids: Iterable[int], flag: str, is_on: bool) -> None:
+        """Mark read (SEEN) or starred (FLAGGED), or take the mark off."""
+        self._store(uids, "+FLAGS" if is_on else "-FLAGS", f"({flag})")
+
+    def set_label(self, uids: Iterable[int], label: str, is_on: bool) -> None:
+        """Add or take off a Gmail label: INBOX off archives; TRASH on moves to the Bin
+        (Gmail empties the Bin after 30 days)."""
+        self._store(uids, "+X-GM-LABELS" if is_on else "-X-GM-LABELS", f"({label})")
 
     def fetch_raw(self, uid: int) -> bytes:
         typ, data = self.imap.uid("FETCH", str(uid), "(UID BODY.PEEK[])")

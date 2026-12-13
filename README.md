@@ -8,7 +8,7 @@ self-contained "sub-app" you can add to over time. It ships with two:
 | Tool | What it does |
 |---|---|
 | **Photos** | Very fast photo and video browser with a timestamp "power filter" for clearing out work photos, plus finding and naming the people in your photos, video playback, duplicate finding and photo-book folders. |
-| **Mail** | Read-only Gmail organiser: categories, latest insurance documents, subscriptions and regular bills. |
+| **Mail** | A simple Gmail client - read, write, reply, forward, archive - that also sorts email into categories and pulls out your latest insurance documents, subscriptions and regular bills. |
 
 Everything runs on this computer. Nothing is uploaded anywhere.
 
@@ -264,21 +264,71 @@ Photos added while their drive is unplugged wait until you press **Collect now**
 
 ## Mail
 
-1. **Connect to Gmail…** - enter your address and a Gmail *app password* (the
-   dialog explains how to create one; it takes two minutes). Hearth opens the
-   mailbox **read-only**: it cannot send, change or delete email.
-2. It downloads headers (sender, subject, date) for the period you choose, then the
-   opening text of insurance, subscription and bill emails so it can find amounts
-   and renewal dates. Later syncs only fetch what's new.
-3. Use the list on the left:
+### Connecting (once)
+
+**Connect to Gmail…** (top left; it says **Account…** once you're connected) - enter
+your address and a Gmail *app password*. The dialog explains how to create one; it
+takes two minutes. You can also give **Your name** (what people see when you write to
+them) and a **Signature** added to the bottom of each new email.
+
+Hearth then downloads your email for the period you choose. After that it checks for
+new email by itself every five minutes while it's open (or click **Sync now**).
+
+### Reading
+
+* **Inbox**, **Starred**, **Sent**, **Drafts** and **All mail** are at the top of the
+  list on the left. Unread emails are in **bold**; ★ marks starred ones.
+* Click an email and it opens below the list. It's marked as read after a moment, in
+  Gmail too. Links open in your web browser; an email address link starts a new email.
+* **Save attachments…** saves them into a tidy folder (Documents\Hearth\category\sender).
+
+### Writing
+
+* **✏ New email** (or **Ctrl+N**). Type a name or address in **To** - it suggests people
+  you've had email from. **Cc / Bcc** shows the extra boxes.
+* **Attach files…**, or drag files onto the window. Gmail's limit is 25 MB in all.
+* **Send (Ctrl+Enter)**. Nothing is lost if it fails: the email stays open and is kept
+  in **Drafts**.
+* Drafts save themselves as you type, and when you close the window. **Save draft
+  (Ctrl+S)** does it now; **Discard…** throws the email away.
+* **Reply**, **Reply all** and **Forward** quote the original (forwarding brings its
+  attachments along).
+
+### Tidying
+
+* **Archive** takes an email out of the Inbox (it stays in All mail).
+* **Delete** moves it to Gmail's Bin, which empties itself after 30 days. Hearth never
+  deletes email for good.
+* **Mark unread** and **Star** do what they say. Select several emails to do many at once.
+* Made a mistake? **Ctrl+Z** undoes the last archive, delete, read mark or star.
+* Changes go to Gmail straight away, so your phone and the Gmail website agree.
+
+### Keys (in the email list)
+
+| Key | Does |
+|---|---|
+| R / A / F | Reply / Reply all / Forward |
+| E | Archive |
+| Delete | Move to the Bin |
+| U | Mark read or unread |
+| S | Star or unstar |
+| N or Ctrl+N | New email |
+| Enter | Move into the email to scroll it (on a draft: carry on writing) |
+| Ctrl+Z | Undo |
+
+### Sorting
+
+1. Besides your mail, Hearth reads the opening text of insurance, subscription and
+   bill emails so it can find amounts and renewal dates.
+2. Use the list on the left:
    * **Insurance documents** - the latest document email from each insurer, with
-     attachments one click away (**Save attachments…**).
+     attachments one click away.
    * **Subscriptions** - what you appear to be paying for regularly, how often, the
      last amount, and an estimated yearly total. Includes services it doesn't know
      by name but which send receipts on a regular beat.
    * **Regular bills**, **With attachments**, and a category for everything else
      (Church, School, Travel, Car, Health, Tax, Shopping…).
-4. Teach it: right-click an email → **Always file this sender under…**, or
+3. Teach it: right-click an email → **Always file this sender under…**, or
    **Categories ▾** to add your own category or extra keywords. Everything already
    downloaded is re-filed immediately.
 
@@ -302,7 +352,9 @@ hearth/
     home/           front page
     photos/         meta.py filters.py dupes.py ops.py   <- logic, no GUI, unit-tested
                     grid.py panels.py viewer.py thumbs.py view.py  <- screens
-    mail/           classify.py rules.py imap_client.py sync.py store.py / view.py
+    mail/           classify.py rules.py imap_client.py smtp_client.py sync.py store.py
+                    compose.py drafts.py reading.py   <- logic, no GUI, unit-tested
+                    view.py view_client.py compose_window.py mailbox.py  <- screens
     _template/      starting point for a new tool
 tests/              run with:  .venv\Scripts\python -m pytest tests
 ```
@@ -313,7 +365,7 @@ into them, so scrolling a panel never changes a setting by accident.
 ## Where things are kept
 
 * Settings, the photo catalogue, thumbnails, the faces and names found in your photos,
-  downloaded mail headers and the log:
+  downloaded email, your email drafts and the log:
   `%APPDATA%\Hearth` (Windows) or `~/Library/Application Support/Hearth` (Mac).
   Deleting that folder resets Hearth; your photos and email are not in it.
 * The Gmail app password: Windows Credential Manager (only if you tick "Remember").

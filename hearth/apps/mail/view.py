@@ -1,4 +1,7 @@
-"""The Mail tool: a read-only window onto Gmail, organised by what the email is for."""
+"""The Mail tool: a simple Gmail client - Inbox, writing and replying - that also sorts
+email by what it's for and pulls out insurance documents, subscriptions and bills.
+
+The email-client parts are in view_client.py; dialogs and the table model in widgets.py."""
 from __future__ import annotations
 
 import logging
@@ -7,22 +10,28 @@ import re
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableView,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSortFilterProxyModel, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+                               QMessageBox, QProgressBar, QPushButton, QSplitter, QTableView,
+                               QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 from ...core.paths import documents_dir
+from ...core.text import escape_html
 from . import classify as C
 from .classify import Classifier, Msg
-from .imap_client import (GmailClient, MailError, attachments_from_raw, gmail_link,
-                          since_date, text_from_raw)
-from .rules import load_user_rules, save_user_rules
-from .store import MailStore
+from .compose import Draft
+from .imap_client import GmailClient, attachments_from_raw, gmail_link, since_date
+from .rules import load_user_rules
+from .store import LABELS_KNOWN, MailStore
 from .sync import PREVIEW_CATEGORIES, run_sync
+from .mailbox import RAW
+from .reading import text_to_html
+from .view_client import CLIENT_VIEWS, VIEW_DRAFTS, VIEW_INBOX, VIEW_SENT, ClientMixin
+from .view_sorting import (SMART_VIEWS, VIEW_ALL, VIEW_ATTACH, VIEW_BILLS, VIEW_INSURANCE, VIEW_SUBS,
+                           SortingMixin)
+from .widgets import ConnectDialog, Job, TableModel, money
 
 log = logging.getLogger("hearth.mail")
 
@@ -33,200 +42,23 @@ except Exception:  # pragma: no cover - optional
 
 KEYRING_SERVICE = "Hearth-Gmail"
 OLD_KEYRING_SERVICE = "LifeTools-Gmail"      # where the password was kept before the rename
-MONTH_CHOICES = [("Last 6 months", 6), ("Last 12 months", 12), ("Last 2 years", 24),
-                 ("Last 5 years", 60), ("Everything", 0)]
-
-APP_PASSWORD_HELP = """<b>How to get a Gmail app password</b> (2 minutes, once)<br><br>
-1. Go to <a href="https://myaccount.google.com/apppasswords">myaccount.google.com/apppasswords</a>
-and sign in. (2-Step Verification must be switched on for your Google account - the page tells
-you if it isn't.)<br>
-2. Type a name such as <i>Hearth</i> and click <b>Create</b>.<br>
-3. Google shows a 16-letter password. Copy it into the box above.<br><br>
-An app password lets this program read your mail without ever seeing your real Google password.
-Hearth opens your mailbox <b>read-only</b>: it cannot send, change or delete anything.
-You can cancel the app password at any time from the same Google page."""
-
-
-def money(value: Optional[float]) -> str:
-    return "" if value is None else f"£{value:,.2f}"
-
-
-def fmt_date(d) -> str:
-    return d.strftime("%d %b %Y") if d else ""
-
-
-# ------------------------------------------------------------------ background job
-
-class Job(QThread):
-    """Runs one function off the GUI thread. The function gets this job to report through."""
-
-    progress = Signal(str, int, int)
-    partial = Signal(str, object)
-    finished_ok = Signal(object)
-    failed = Signal(str)
-
-    def __init__(self, fn, parent=None):
-        super().__init__(parent)
-        self.fn = fn
-        self.stop_requested = False
-
-    def run(self) -> None:
-        try:
-            self.finished_ok.emit(self.fn(self))
-        except MailError as e:
-            self.failed.emit(str(e))
-        except Exception as e:
-            log.exception("Mail job failed")
-            self.failed.emit(f"Something went wrong: {e}")
-
-
-# ------------------------------------------------------------------ table models
-
-class TableModel(QAbstractTableModel):
-    """Generic read-only table: rows are lists of (display, sort_value); payload per row."""
-
-    def __init__(self, headers: List[str], parent=None):
-        super().__init__(parent)
-        self.headers = headers
-        self.rows: List[List[tuple]] = []
-        self.payloads: List[object] = []
-        self.colours: List[Optional[QColor]] = []
-
-    def set_rows(self, headers: List[str], rows: List[List[tuple]], payloads: List[object],
-                 colours: Optional[List[Optional[QColor]]] = None) -> None:
-        self.beginResetModel()
-        self.headers = list(headers)
-        self.rows, self.payloads = rows, payloads
-        self.colours = colours or [None] * len(rows)
-        self.endResetModel()
-
-    def rowCount(self, parent=QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self.rows)
-
-    def columnCount(self, parent=QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self.headers)
-
-    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
-            return self.headers[section]
-        return None
-
-    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid():
-            return None
-        cell = self.rows[index.row()][index.column()]
-        if role == Qt.ItemDataRole.DisplayRole:
-            return cell[0]
-        if role == Qt.ItemDataRole.UserRole:
-            return cell[1]
-        if role == Qt.ItemDataRole.ToolTipRole:
-            return cell[0]
-        if role == Qt.ItemDataRole.ForegroundRole:
-            return self.colours[index.row()]
-        return None
-
-    def payload(self, row: int):
-        return self.payloads[row] if 0 <= row < len(self.payloads) else None
-
-
-# ------------------------------------------------------------------ dialogs
-
-class ConnectDialog(QDialog):
-    def __init__(self, address: str, months: int, can_remember: bool, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Connect to Gmail")
-        self.setMinimumWidth(520)
-        col = QVBoxLayout(self)
-        form = QFormLayout()
-        self.address = QLineEdit(address)
-        self.address.setPlaceholderText("you@gmail.com")
-        self.password = QLineEdit()
-        self.password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.password.setPlaceholderText("16-letter app password (not your Google password)")
-        self.months = QComboBox()
-        for label, value in MONTH_CHOICES:
-            self.months.addItem(label, value)
-        idx = self.months.findData(months)
-        self.months.setCurrentIndex(idx if idx >= 0 else 2)
-        self.remember = QCheckBox("Remember the app password on this computer "
-                                  "(kept in your system's secure password store)")
-        self.remember.setChecked(can_remember)
-        self.remember.setEnabled(can_remember)
-        if not can_remember:
-            self.remember.setText("Remembering the password needs the 'keyring' package - "
-                                  "you'll be asked each time for now")
-        form.addRow("Gmail address", self.address)
-        form.addRow("App password", self.password)
-        form.addRow("How far back", self.months)
-        col.addLayout(form)
-        col.addWidget(self.remember)
-        help_label = QLabel(APP_PASSWORD_HELP)
-        help_label.setWordWrap(True)
-        help_label.setTextFormat(Qt.TextFormat.RichText)
-        help_label.setOpenExternalLinks(True)
-        help_label.setObjectName("card")
-        help_label.setContentsMargins(12, 10, 12, 10)
-        col.addWidget(help_label)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
-                                   | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Connect and sync")
-        buttons.accepted.connect(self._check)
-        buttons.rejected.connect(self.reject)
-        col.addWidget(buttons)
-
-    def _check(self) -> None:
-        if "@" not in self.address.text() or len(self.password.text().replace(" ", "")) < 8:
-            QMessageBox.warning(self, "Connect to Gmail",
-                                "Enter your Gmail address and the app password.")
-            return
-        self.accept()
-
-
-class RulesDialog(QDialog):
-    """Edit the user's own keywords and senders for one category."""
-
-    def __init__(self, name: str, extra: dict, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"Rules for '{name}'")
-        self.setMinimumSize(520, 420)
-        col = QVBoxLayout(self)
-        note = QLabel("Add your own rules on top of the built-in ones. One per line.<br>"
-                      "<b>Subject words</b>: an email whose subject contains one of these is filed here.<br>"
-                      "<b>Senders</b>: part of an address or name, e.g. <i>stmarys</i> or "
-                      "<i>octopus.energy</i>. Start with * to match anywhere in the address.")
-        note.setWordWrap(True)
-        note.setTextFormat(Qt.TextFormat.RichText)
-        col.addWidget(note)
-        col.addWidget(QLabel("Subject words or phrases"))
-        self.keywords = QPlainTextEdit("\n".join(extra.get("keywords", [])))
-        col.addWidget(self.keywords)
-        col.addWidget(QLabel("Senders"))
-        self.senders = QPlainTextEdit("\n".join(extra.get("senders", [])))
-        col.addWidget(self.senders)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save
-                                   | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        col.addWidget(buttons)
-
-    def result_rules(self) -> dict:
-        def lines(widget):
-            return [x.strip() for x in widget.toPlainText().splitlines() if x.strip()]
-        return {"keywords": lines(self.keywords), "senders": lines(self.senders)}
+FLAG_REFRESH = 3000      # newest emails whose read/star/inbox state is re-checked each sync
 
 
 # ------------------------------------------------------------------ the tool
 
-VIEW_ALL, VIEW_INSURANCE, VIEW_SUBS, VIEW_BILLS, VIEW_ATTACH = "all", "v:ins", "v:subs", "v:bills", "v:att"
-SMART_VIEWS = [
-    (VIEW_INSURANCE, "🛡   Insurance documents"),
-    (VIEW_SUBS, "🔁   Subscriptions"),
-    (VIEW_BILLS, "💡   Regular bills"),
-    (VIEW_ATTACH, "📎   With attachments"),
-]
 
 
-class MailWidget(QWidget):
+def open_gmail(address: str, password: str) -> GmailClient:
+    """A connected Gmail client (used by the reading/changing thread)."""
+    client = GmailClient(address, password)
+    client.connect()
+    return client
+
+
+class MailWidget(ClientMixin, SortingMixin, QWidget):
+    """The Mail screen."""
+
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
         self.ctx = ctx
@@ -240,14 +72,18 @@ class MailWidget(QWidget):
         self.msgs: List[Msg] = []
         self.by_uid: Dict[int, Msg] = {}
         self.job: Optional[Job] = None
-        self.view_id = VIEW_ALL
+        self.view_id = VIEW_INBOX
         self.drill = ""                         # sender key when drilling into an overview row
         self.current: Optional[Msg] = None
         self.body_cache: Dict[int, str] = {}
+        self.attachment_names: Dict[int, List[str]] = {}
         self.last_saved: List[str] = []
+        self.is_quiet_job = False               # a background check: no pop-ups if it fails
+        self._init_client()
 
         self._build_ui()
         self._wire()
+        self._wire_client()
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(180)
@@ -285,6 +121,8 @@ class MailWidget(QWidget):
         self.hide_promos = QCheckBox("Hide marketing")
         self.hide_promos.setChecked(bool(self.settings.get("hide_promos", True)))
         self.hide_promos.setToolTip("Leave out emails Gmail files under Promotions and Social.")
+        self.connect_btn.setObjectName("")
+        row.addWidget(self._build_new_button())
         row.addWidget(self.connect_btn)
         row.addWidget(self.sync_btn)
         row.addWidget(self.stop_btn)
@@ -339,7 +177,7 @@ class MailWidget(QWidget):
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
@@ -360,18 +198,9 @@ class MailWidget(QWidget):
         self.detail_head.setTextFormat(Qt.TextFormat.RichText)
         self.detail_head.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         bcol.addWidget(self.detail_head)
-        brow = QHBoxLayout()
-        self.gmail_btn = QPushButton("Open in Gmail")
-        self.attach_btn = QPushButton("Save attachments…")
-        self.file_btn = QPushButton("Always file this sender under…")
-        self.full_btn = QPushButton("Load full text")
-        for b in (self.gmail_btn, self.attach_btn, self.file_btn, self.full_btn):
-            b.setEnabled(False)
-            brow.addWidget(b)
-        brow.addStretch(1)
-        bcol.addLayout(brow)
-        self.body = QPlainTextEdit()
-        self.body.setReadOnly(True)
+        bcol.addWidget(self._build_reader_bar())
+        self.body = QTextBrowser()
+        self.body.setOpenLinks(False)           # links open in the browser, mailto: in Hearth
         bcol.addWidget(self.body, 1)
         right.addWidget(bottom)
         right.setStretchFactor(0, 3)
@@ -394,10 +223,6 @@ class MailWidget(QWidget):
         self.table.doubleClicked.connect(lambda *_: self._row_activated())
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.back_btn.clicked.connect(lambda *_: self._back())
-        self.gmail_btn.clicked.connect(lambda *_: self.open_in_gmail())
-        self.attach_btn.clicked.connect(lambda *_: self.save_attachments())
-        self.file_btn.clicked.connect(lambda *_: self.file_sender())
-        self.full_btn.clicked.connect(lambda *_: self.load_full_text())
         self.act_new_cat.triggered.connect(lambda *_: self.new_category())
         self.act_edit_cat.triggered.connect(lambda *_: self.edit_category())
         self.act_del_cat.triggered.connect(lambda *_: self.delete_category())
@@ -419,25 +244,37 @@ class MailWidget(QWidget):
         if self.address:
             last = self.store.get("last_sync") if self.store else ""
             when = f"last synced {last}" if last else "not synced yet"
-            self.account_label.setText(f"  {self.address}  ·  {len(self.msgs):,} emails  ·  {when}"
-                                       "  ·  read-only")
+            self.account_label.setText(f"  {self.address}  ·  {len(self.msgs):,} emails  ·  {when}")
             self.connect_btn.setText("Account…")
         else:
             self.account_label.setText("  Not connected. Nothing leaves this computer: email is "
                                        "read straight from Gmail and kept in a local file.")
         self.sync_btn.setEnabled(bool(self.address))
+        self._refresh_lists(keep_place=True)
+
+    def _refresh_lists(self, keep_place: bool = False) -> None:
+        """Rebuild the list on the left and the emails shown; with keep_place, the same
+        email stays selected (or the one now in its row, after it was archived)."""
+        row = self.table.currentIndex().row()
         self._rebuild_views()
         self._show_view()
+        if keep_place and self.current is None and row >= 0 and self.proxy.rowCount():
+            self.table.selectRow(min(row, self.proxy.rowCount() - 1))
+
+    def _gmail_factory(self):
+        address, password = self.address, self.password
+        return lambda: open_gmail(address, password)
 
     def _visible_msgs(self) -> List[Msg]:
+        msgs = [m for m in self.msgs if not m.is_draft]
         if self.hide_promos.isChecked():
-            return [m for m in self.msgs if not (m.promo or m.social)]
-        return self.msgs
+            return [m for m in msgs if not (m.promo or m.social)]
+        return msgs
 
     def _rebuild_views(self) -> None:
         keep = self.view_id
         counts: Dict[str, int] = {}
-        for m in self._visible_msgs():
+        for m in self._received():
             counts[m.category] = counts.get(m.category, 0) + 1
         self.views.blockSignals(True)
         self.views.clear()
@@ -449,7 +286,9 @@ class MailWidget(QWidget):
                 item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.views.addItem(item)
 
-        add(VIEW_ALL, f"📥   All mail  ({len(self._visible_msgs()):,})")
+        for view_id, text in self.client_view_labels():
+            add(view_id, text)
+        add(VIEW_ALL, f"🗂   All mail  ({len(self._visible_msgs()):,})")
         add("", "— Find it fast —", enabled=False)
         for view_id, label in SMART_VIEWS:
             add(view_id, label)
@@ -492,8 +331,11 @@ class MailWidget(QWidget):
     def _show_view(self) -> None:
         query = self.search.text().strip()
         self.back_btn.setVisible(bool(self.drill))
+        was = self.current
         overview = self.view_id in (VIEW_INSURANCE, VIEW_SUBS, VIEW_BILLS) and not self.drill and not query
-        if overview:
+        if self.view_id == VIEW_DRAFTS and not self.drill:
+            self.show_drafts()
+        elif overview:
             if self.view_id == VIEW_INSURANCE:
                 self._show_insurance()
             else:
@@ -501,6 +343,11 @@ class MailWidget(QWidget):
         else:
             self._show_messages(query)
         self._set_current(None)
+        if isinstance(was, Msg):                # stay on the email being read
+            for row in range(self.model.rowCount()):
+                if isinstance(self.model.payload(row), Msg) and self.model.payload(row).uid == was.uid:
+                    self.table.selectRow(self.proxy.mapFromSource(self.model.index(row, 0)).row())
+                    break
 
     def _messages_for_view(self) -> List[Msg]:
         msgs = self._visible_msgs()
@@ -508,6 +355,9 @@ class MailWidget(QWidget):
             # drilling into one sender shows everything from them, marketing included
             return [m for m in self.msgs if C.sender_key(m) == self.drill]
         v = self.view_id
+        if v in CLIENT_VIEWS:
+            return self.client_messages(v)
+        msgs = self._received() if v != VIEW_ALL else msgs
         if v == VIEW_ALL:
             return msgs
         if v == VIEW_ATTACH:
@@ -525,26 +375,31 @@ class MailWidget(QWidget):
     def _view_title(self) -> str:
         item = self.views.currentItem()
         text = item.text() if item else ""
-        return re.sub(r"\s+\([\d,]+\)$", "", text).strip()
+        return re.sub(r"\s+\([^)]*\)$", "", text).strip()
 
     def _show_messages(self, query: str) -> None:
         msgs = self._messages_for_view()
         if query:
             msgs = C.search(msgs, query)
-        rows, payloads = [], []
+        rows, payloads, bold = [], [], []
         names = self.classifier.names
+        is_sent = self.view_id == VIEW_SENT and not self.drill
         for m in msgs:
+            who = (m.to_text or "(no one)") if is_sent else m.sender_label
             rows.append([
+                ("★" if m.starred else "", int(m.starred)),
                 (m.date.strftime("%d %b %Y  %H:%M"), m.date.timestamp()),
-                (m.sender_label, m.sender_label.lower()),
+                (who, who.lower()),
                 (m.subject, m.subject.lower()),
                 (names.get(m.category, m.category), names.get(m.category, m.category)),
                 (money(m.amount), m.amount if m.amount is not None else -1.0),
                 ("📎" if m.has_att else "", 1 if m.has_att else 0),
             ])
             payloads.append(m)
-        self._set_table(["Date", "From", "Subject", "Category", "Amount", "📎"], rows, payloads,
-                        widths=[135, 200, 520, 140, 80, 40], sort=(0, Qt.SortOrder.DescendingOrder))
+            bold.append(not m.seen)
+        self._set_table(["★", "Date", "To" if is_sent else "From", "Subject", "Category", "Amount", "📎"],
+                        rows, payloads, widths=[28, 135, 200, 520, 140, 80, 40],
+                        sort=(1, Qt.SortOrder.DescendingOrder), bold=bold)
         title = self._view_title()
         if self.drill:
             title = f"Everything from {self.drill}"
@@ -553,75 +408,11 @@ class MailWidget(QWidget):
         self.heading.setText(title)
         self.summary.setText(f"{len(msgs):,} emails. Click a column heading to sort.")
 
-    def _show_insurance(self) -> None:
-        rows_in = C.insurance_overview(self._visible_msgs())
-        rows, payloads, colours = [], [], []
-        today = datetime.now().date()
-        for r in rows_in:
-            doc = r.latest_doc
-            soon = r.renewal is not None and 0 <= (r.renewal - today).days <= 45
-            rows.append([
-                (r.provider, r.provider.lower()),
-                (r.kind, r.kind),
-                (fmt_date(doc.date), doc.date.timestamp()),
-                (doc.subject, doc.subject.lower()),
-                ("📎" if doc.has_att else "", 1 if doc.has_att else 0),
-                (fmt_date(r.renewal), r.renewal.toordinal() if r.renewal else 0),
-                (money(r.amount), r.amount if r.amount is not None else -1.0),
-                (str(r.count), r.count),
-            ])
-            payloads.append(("row", r.key, doc))
-            colours.append(QColor("#e0a030") if soon else None)
-        self._set_table(["Insurer", "Cover", "Latest document", "Subject", "📎", "Renewal mentioned",
-                         "Amount mentioned", "Emails"], rows, payloads, colours,
-                        widths=[170, 90, 120, 430, 40, 140, 130, 60],
-                        sort=(2, Qt.SortOrder.DescendingOrder))
-        self.heading.setText("Insurance documents - the latest from each insurer")
-        self.summary.setText(
-            f"{len(rows_in)} policies found (quotes and marketing left out). Select a row to read "
-            "the latest document email; 'Save attachments' saves the PDFs; double-click a row for "
-            "every email from that insurer. Renewal dates and amounts are read from the email "
-            "text, so check them against the document. Amber = renewal within 45 days.")
-
-    def _show_recurring(self, subscriptions: bool) -> None:
-        cats = ("subscriptions",) if subscriptions else ("bills",)
-        rows_in = C.recurring_overview(self._visible_msgs(), categories=cats, discover=subscriptions)
-        rows, payloads, colours = [], [], []
-        status_colour = {"Active": None, "Possibly lapsed": QColor("#e0a030"),
-                         "Lapsed?": QColor("#7d838c"), "Cancelled": QColor("#7d838c")}
-        for r in rows_in:
-            yearly = r.yearly_cost
-            rows.append([
-                (r.name, r.name.lower()),
-                (r.status, r.status),
-                (r.frequency, r.per_year),
-                (money(r.amount), r.amount if r.amount is not None else -1.0),
-                (money(yearly), yearly if yearly is not None else -1.0),
-                (fmt_date(r.last.date), r.last.date.timestamp()),
-                (fmt_date(r.next_due), r.next_due.toordinal() if r.next_due else 0),
-                (str(r.count), r.count),
-                ("" if r.known_service else "spotted by pattern", 0 if r.known_service else 1),
-            ])
-            payloads.append(("row", r.key, r.last))
-            colours.append(status_colour.get(r.status))
-        self._set_table(["Service", "Status", "How often", "Last amount", "Per year", "Last email",
-                         "Next expected", "Payments seen", "Note"], rows, payloads, colours,
-                        widths=[210, 120, 120, 100, 100, 110, 120, 110, 140], sort=None)
-        total, counted, skipped = C.yearly_total(rows_in)
-        what = "Subscriptions" if subscriptions else "Regular bills"
-        self.heading.setText(f"{what} - worked out from receipts and billing emails")
-        text = (f"{len(rows_in)} found. Active ones with a price: about {money(total)} a year "
-                f"({money(total / 12)} a month) across {counted}.")
-        if skipped:
-            text += f" {skipped} more are active but no price was found in the emails."
-        text += (" These are estimates read from email text - a guide to what to check, not an "
-                 "exact figure. Double-click a row to see the emails behind it.")
-        self.summary.setText(text)
-
-    def _set_table(self, headers, rows, payloads, colours=None, widths=None, sort=None) -> None:
+    def _set_table(self, headers, rows, payloads, colours=None, widths=None, sort=None,
+                   bold=None) -> None:
         header = self.table.horizontalHeader()
         self.table.setSortingEnabled(False)
-        self.model.set_rows(headers, rows, payloads, colours)
+        self.model.set_rows(headers, rows, payloads, colours, bold)
         if widths:
             for i, w in enumerate(widths[:-1]):
                 self.table.setColumnWidth(i, w)
@@ -639,27 +430,30 @@ class MailWidget(QWidget):
 
     def _row_chosen(self) -> None:
         payload = self._payload_at_current()
-        if isinstance(payload, tuple):
+        if isinstance(payload, Draft):
+            self.current = None
+            self._show_draft(payload)
+        elif isinstance(payload, tuple):
             self._set_current(payload[2])
         else:
             self._set_current(payload)
 
     def _row_activated(self) -> None:
         payload = self._payload_at_current()
-        if isinstance(payload, tuple):
+        if isinstance(payload, Draft):
+            self.open_draft(payload)
+        elif isinstance(payload, tuple):
             self.drill = payload[1]
             self._show_view()
-        elif payload is not None:
-            self.open_in_gmail()
+        elif isinstance(payload, Msg):
+            self.body.setFocus()
 
     def _set_current(self, m: Optional[Msg]) -> None:
         self.current = m
-        has = m is not None
-        for b in (self.gmail_btn, self.file_btn):
-            b.setEnabled(has)
-        self.attach_btn.setEnabled(has and m.has_att)
-        self.full_btn.setEnabled(has)
-        if not has:
+        self._read_timer.stop()
+        self._show_buttons(msg=m)
+        if m is None:
+            self._open_timer.stop()
             self.detail_head.setText("Select an email to read it here.")
             self.body.setPlainText("")
             return
@@ -672,21 +466,35 @@ class MailWidget(QWidget):
         if m.amount is not None:
             flags.append(f"amount mentioned {money(m.amount)}")
         extra = ("  ·  " + "  ·  ".join(flags)) if flags else ""
+        saved = self.saved_body(m)
+        to_line = f"To: {escape_html(m.to_text)}<br>" if m.to_text else ""
+        files = ""
+        if saved is not None and saved[1]:
+            files = "<br>📎 " + escape_html(", ".join(saved[1]))
         self.detail_head.setText(
-            f"<b>{_esc(m.subject) or '(no subject)'}</b><br>"
-            f"{_esc(m.from_name)} &lt;{_esc(m.from_email)}&gt;<br>"
+            f"<b>{escape_html(m.subject) or '(no subject)'}</b><br>"
+            f"{escape_html(m.from_name)} &lt;{escape_html(m.from_email)}&gt;<br>{to_line}"
             f"<span style='color:#9aa0a8'>{m.date.strftime('%A %d %B %Y, %H:%M')}  ·  "
-            f"filed under {_esc(cat)}{extra}</span>")
-        text = self.body_cache.get(m.uid) or m.snippet
-        self.body.setPlainText(text or "(The text of this email hasn't been downloaded. "
-                               "Click 'Load full text', or 'Open in Gmail'.)")
+            f"filed under {escape_html(cat)}{extra}</span>{files}")
+        if saved is not None:
+            self._open_timer.stop()
+            self.body.setHtml(text_to_html(saved[0]))
+        else:
+            self.body.setPlainText((m.snippet + "\n\n" if m.snippet else "") + "Opening the email…")
+            self._open_timer.start()
+        if not m.seen:
+            self._read_timer.start()
 
     def _context_menu(self, pos) -> None:
         idx = self.table.indexAt(pos)
         if not idx.isValid() or self.current is None:
             return
         menu = QMenu(self)
-        for text, fn in (("Open in Gmail", self.open_in_gmail),
+        for text, fn in (("Reply", self.reply), ("Reply all", lambda: self.reply(reply_all=True)),
+                         ("Forward", self.forward), ("Archive", self.archive),
+                         ("Delete (to the Bin)", self.move_to_bin),
+                         ("Mark read / unread", self.toggle_read), ("Star / unstar", self.toggle_star),
+                         ("Open in Gmail", self.open_in_gmail),
                          ("Save attachments…", self.save_attachments),
                          ("Always file this sender under…", self.file_sender),
                          ("Show everything from this sender", self.show_sender)):
@@ -715,12 +523,16 @@ class MailWidget(QWidget):
 
     def connect_account(self) -> None:
         dlg = ConnectDialog(self.address, int(self.settings.get("months", 24)),
-                            keyring is not None, self)
+                            keyring is not None, self, name=self.settings.get("your_name", ""),
+                            signature=self.settings.get("signature", ""))
         if not dlg.exec():
             return
         new_address = dlg.address.text().strip()
         self.password = dlg.password.text().replace(" ", "")
         self.settings.set("months", int(dlg.months.currentData()))
+        self.settings.set("your_name", dlg.your_name.text().strip())
+        self.settings.set("signature", dlg.signature.toPlainText().rstrip())
+        self._stop_mailbox()                    # it was signed in with the old details
         if new_address.lower() != self.address.lower():
             self.address = new_address
             self.settings.set("address", new_address)
@@ -777,24 +589,33 @@ class MailWidget(QWidget):
             self.store.upsert(data)
         elif kind == "previews":
             self.store.set_previews(data)
+        elif kind == "flags":
+            self.store.set_flags({uid: state for uid, state in data.items()
+                                  if not self.is_recently_changed(uid)})
 
     def _job_failed(self, message: str) -> None:
         self.ctx.set_status("Gmail: " + message.splitlines()[0])
-        QMessageBox.warning(self, "Gmail", message)
+        if not self.is_quiet_job:
+            QMessageBox.warning(self, "Gmail", message)
 
     def _job_ended(self) -> None:
         self.progress.setVisible(False)
         self.stop_btn.setVisible(False)
         self.sync_btn.setEnabled(bool(self.address))
 
-    def sync(self) -> None:
+    def sync(self, quiet: bool = False) -> None:
+        """Fetch what's new from Gmail. quiet: a background check - no dialogs."""
         if not self.address:
-            self.connect_account()
+            if not quiet:
+                self.connect_account()
             return
         if not self.password:
             self.password = self._saved_password()
         if not self.password:
-            self.connect_account()
+            if not quiet:
+                self.connect_account()
+            return
+        if self._busy():
             return
         if self.store is None:
             self._open_store()
@@ -804,9 +625,14 @@ class MailWidget(QWidget):
         validity = self.store.get("uidvalidity")
         months = int(self.settings.get("months", 24))
         pending = self.store.unpreviewed(PREVIEW_CATEGORIES, 400)
+        if self.store.get(LABELS_KNOWN) == "1":
+            refresh = self.store.newest_uids(FLAG_REFRESH)
+        else:                                   # first sync since Hearth learnt about the Inbox
+            refresh = sorted(known, reverse=True)
+        self.is_quiet_job = quiet
 
         def work(job: Job) -> dict:
-            job.progress.emit("Signing in to Gmail (read-only)…", 0, 0)
+            job.progress.emit("Signing in to Gmail…", 0, 0)
             with GmailClient(address, password) as client:
                 return run_sync(
                     client, classifier, known, months, validity,
@@ -814,9 +640,12 @@ class MailWidget(QWidget):
                     on_previews=lambda items: job.partial.emit("previews", items),
                     on_progress=lambda text, d, t: job.progress.emit(text, d, t),
                     pending_previews=pending,
-                    should_stop=lambda: job.stop_requested)
+                    should_stop=lambda: job.stop_requested,
+                    refresh_flags=refresh,
+                    on_flags=lambda states: job.partial.emit("flags", states))
 
-        self._start_job(work, self._sync_done, "Connecting to Gmail…")
+        self._start_job(work, self._sync_done, "Checking for new mail…" if quiet
+                        else "Connecting to Gmail…")
 
     def _sync_done(self, summary: dict) -> None:
         if self.store is None:
@@ -829,6 +658,8 @@ class MailWidget(QWidget):
             self.store.remove_missing(summary["window_uids"],
                                       datetime(since.year, since.month, since.day))
         self.store.put("uidvalidity", summary.get("uidvalidity", ""))
+        if not summary.get("stopped"):
+            self.store.put(LABELS_KNOWN, "1")
         self.store.put("last_sync", datetime.now().strftime("%d %b %Y %H:%M"))
         self._reload()
         note = "" if summary.get("gmail_search", True) else \
@@ -851,26 +682,6 @@ class MailWidget(QWidget):
                                     "email can be downloaded.")
             return False
         return True
-
-    def load_full_text(self) -> None:
-        m = self.current
-        if m is None or not self._need_password():
-            return
-        address, password, uid = self.address, self.password, m.uid
-
-        def work(job: Job):
-            job.progress.emit("Downloading the email…", 0, 0)
-            with GmailClient(address, password) as client:
-                return uid, text_from_raw(client.fetch_raw(uid), limit=200000)
-
-        def done(result) -> None:
-            got_uid, text = result
-            self.body_cache[got_uid] = text or "(This email has no readable text.)"
-            if self.current is not None and self.current.uid == got_uid:
-                self.body.setPlainText(self.body_cache[got_uid])
-            self.ctx.set_status("Email loaded.")
-
-        self._start_job(work, done, "Downloading the email…")
 
     def save_attachments(self, folder: str = "", open_after: bool = True) -> None:
         m = self.current
@@ -895,144 +706,48 @@ class MailWidget(QWidget):
         self._download_attachments(m, folder, True)
 
     def _download_attachments(self, m: Msg, folder: str, open_after: bool) -> None:
-        address, password, uid = self.address, self.password, m.uid
-        stamp = m.date.strftime("%Y-%m-%d")
+        if not self._ensure_mailbox():
+            QMessageBox.information(self, "Gmail", "Connect to Gmail first (top left).")
+            return
+        self.attachment_targets[m.uid] = (folder, open_after, m.date.strftime("%Y-%m-%d"))
+        self._waiting_raw[m.uid] = "attachments"
+        self.ctx.set_status("Downloading attachments…")
+        self.mailbox.request((RAW, m.uid, "attachments"))
 
-        def work(job: Job):
-            job.progress.emit("Downloading attachments…", 0, 0)
-            with GmailClient(address, password) as client:
-                raw = client.fetch_raw(uid)
-            saved = []
+    def save_attachment_files(self, uid: int, raw: bytes) -> None:
+        """The email has arrived: save its attachments where the user chose."""
+        folder, open_after, stamp = self.attachment_targets.pop(uid, ("", False, ""))
+        if not folder:
+            return
+        saved = []
+        try:
             for name, data in attachments_from_raw(raw):
                 path = _unique(os.path.join(folder, f"{stamp} {name}"))
                 with open(path, "wb") as f:
                     f.write(data)
                 saved.append(path)
-            return saved
-
-        def done(saved) -> None:
-            if not saved:
-                QMessageBox.information(self, "Gmail", "No downloadable attachments were found "
-                                        "in that email (the document may be a link instead - "
-                                        "use 'Open in Gmail').")
-                return
-            self.ctx.set_status(f"{len(saved)} attachment(s) saved to {folder}")
-            self.last_saved = saved
-            if open_after:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
-
-        self._start_job(work, done, "Downloading attachments…")
-
-    # ================================================================ rules
-    def _save_rules(self) -> None:
-        save_user_rules(self.rules_path, self.user_rules)
-        self.classifier = Classifier(self.user_rules)
-        if self.store is not None:
-            changed = []
-            for m in self.msgs:
-                cat = self.classifier.classify(m.from_name, m.from_email, m.subject)
-                if cat != m.category:
-                    m.category = cat
-                    changed.append((m.uid, cat))
-            if changed:
-                self.store.set_categories(changed)
-            self.ctx.set_status(f"Rules saved. {len(changed):,} emails re-filed.")
-        self._rebuild_views()
-        self._show_view()
-
-    def file_sender(self) -> None:
-        m = self.current
-        if m is None:
+        except OSError as e:
+            log.exception("Saving attachments failed")
+            QMessageBox.warning(self, "Gmail", f"The attachments couldn't be saved: {e.strerror or e}")
             return
-        names = [c["name"] for c in self.classifier.categories] + ["Everything else"]
-        ids = [c["id"] for c in self.classifier.categories] + ["other"]
-        current = ids.index(m.category) if m.category in ids else 0
-        choice, ok = QInputDialog.getItem(
-            self, "File this sender", f"Always file email from {m.from_email} under:",
-            names, current, False)
-        if not ok:
+        if not saved:
+            QMessageBox.information(self, "Gmail", "No downloadable attachments were found "
+                                    "in that email (the document may be a link instead - "
+                                    "use 'Open in Gmail').")
             return
-        domain = C.sender_domain(m.from_email)
-        key = m.from_email.lower()
-        if C.sender_key(m) == domain:
-            whole = QMessageBox.question(
-                self, "File this sender",
-                f"Apply to every address at {domain}?\n\n"
-                f"Yes = everything from {domain}\nNo = only {m.from_email}",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            if whole == QMessageBox.StandardButton.Yes:
-                key = "@" + domain
-        self.user_rules.setdefault("sender_overrides", {})[key] = ids[names.index(choice)]
-        self._save_rules()
-
-    def _selected_category(self) -> Optional[dict]:
-        if not self.view_id.startswith("c:"):
-            return None
-        cid = self.view_id[2:]
-        return next((c for c in self.classifier.categories if c["id"] == cid), None)
-
-    def new_category(self) -> None:
-        name, ok = QInputDialog.getText(self, "New category", "Name (e.g. Scouts, Allotment, Car club):")
-        name = (name or "").strip()
-        if not ok or not name:
-            return
-        cid = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "custom"
-        existing = {c["id"] for c in self.classifier.categories} | {"other"}
-        base, n = cid, 2
-        while cid in existing:
-            cid, n = f"{base}-{n}", n + 1
-        dlg = RulesDialog(name, {}, self)
-        if not dlg.exec():
-            return
-        rules = dlg.result_rules()
-        self.user_rules.setdefault("custom_categories", []).append(
-            {"id": cid, "name": name, "icon": "📁", "senders": rules["senders"],
-             "keywords": rules["keywords"]})
-        self.view_id = "c:" + cid
-        self._save_rules()
-
-    def edit_category(self) -> None:
-        cat = self._selected_category()
-        if cat is None:
-            QMessageBox.information(self, "Categories", "Select a category in the list on the "
-                                    "left first.")
-            return
-        custom = next((c for c in self.user_rules.get("custom_categories", [])
-                       if c["id"] == cat["id"]), None)
-        extra = custom if custom is not None else self.user_rules.setdefault("extra", {}).get(cat["id"], {})
-        dlg = RulesDialog(cat["name"], extra, self)
-        if not dlg.exec():
-            return
-        rules = dlg.result_rules()
-        if custom is not None:
-            custom["keywords"], custom["senders"] = rules["keywords"], rules["senders"]
-        else:
-            self.user_rules.setdefault("extra", {})[cat["id"]] = rules
-        self._save_rules()
-
-    def delete_category(self) -> None:
-        cat = self._selected_category()
-        customs = self.user_rules.get("custom_categories", [])
-        if cat is None or not any(c["id"] == cat["id"] for c in customs):
-            QMessageBox.information(self, "Categories", "Select one of your own categories first. "
-                                    "Built-in categories can't be deleted.")
-            return
-        self.user_rules["custom_categories"] = [c for c in customs if c["id"] != cat["id"]]
-        self.user_rules["sender_overrides"] = {k: v for k, v in self.user_rules.get(
-            "sender_overrides", {}).items() if v != cat["id"]}
-        self.view_id = VIEW_ALL
-        self._save_rules()
+        self.ctx.set_status(f"{len(saved)} attachment(s) saved to {folder}")
+        self.last_saved = saved
+        if open_after:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
     def shutdown(self) -> None:
+        self.shutdown_client()
         if self.job is not None and self.job.isRunning():
             self.job.stop_requested = True
             self.job.wait(5000)
         if self.store is not None:
             self.store.close()
 
-
-def _esc(text: str) -> str:
-    return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _unique(path: str) -> str:

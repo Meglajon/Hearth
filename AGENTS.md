@@ -45,8 +45,6 @@ Where a new piece of code belongs:
 * **One name per idea.** One function for "file size as text", one for "HTML-escape",
   one for "Qt key to int". Give shared helpers plain, specific names (`human_size`, not
   `fmt`), and no leading underscore once they are shared.
-* Known duplicates to fold together when you next touch them (delete each line once
-  done): `_esc` in `apps/mail/view.py` and `apps/photos/view.py`.
 
 ## 3. Keep logic and screens apart
 
@@ -109,7 +107,9 @@ Where a new piece of code belongs:
   (`edit.keep_original`). Write to a temporary file, then `os.replace` it over the old one.
 * Read a file fully into memory before replacing it on Windows; an open handle blocks the
   replace.
-* Mail is **read-only**: never send, delete, move or flag messages on the server.
+* Mail changes the mailbox **only when the user asks** (send, archive, move to the Bin,
+  read/unread, star). Syncing and reading stay read-only (`readonly=True`, `BODY.PEEK`).
+  Never delete email permanently: "Delete" means Gmail's Bin.
 * Never upload, phone home or add telemetry.
 
 ## 8. Speed and threads
