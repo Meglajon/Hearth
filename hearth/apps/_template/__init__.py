@@ -2,7 +2,9 @@
 
 To make a new tool:
   1. Copy this folder and rename it (no leading underscore), e.g. ``hearth/apps/budget``.
-  2. Change the id, name, icon and description below.
+  2. Change the id, name, icon and description below. For a proper picture, put a
+     128 x 128 icon.png in the folder (hearth/make_icons.py draws the others); until then
+     the emoji is shown.
   3. Build your screen in create_widget().  Restart Hearth - it appears in the sidebar.
 
 What you are given (self.ctx):

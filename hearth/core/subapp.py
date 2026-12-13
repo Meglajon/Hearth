@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import sys
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,12 +34,21 @@ class SubApp:
 
     id: str = ""            # short unique id, e.g. "photos"
     name: str = ""          # label shown in the sidebar
-    icon: str = "•"         # a single emoji/character shown beside the name
+    icon: str = "•"         # emoji shown beside the name when the tool has no icon.png
     description: str = ""   # one line, shown on the Home page
     order: int = 100        # lower numbers appear higher in the sidebar
 
     def __init__(self, ctx: AppContext):
         self.ctx = ctx
+
+    def icon_path(self) -> Optional[Path]:
+        """The tool's own picture (icon.png in its folder), or None to show the emoji."""
+        module = sys.modules.get(type(self).__module__)
+        source = getattr(module, "__file__", None)
+        if not source:
+            return None
+        path = Path(source).with_name("icon.png")
+        return path if path.exists() else None
 
     def create_widget(self, parent=None):
         """Return the QWidget for this tool. Called once, the first time it is opened."""

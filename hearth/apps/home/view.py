@@ -1,8 +1,13 @@
+"""The Home page: a short welcome and a card for each tool, with a button to open it."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
+
+from ...core.icons import scaled_pixmap
+
+ICON_SIZE = 44              # each tool's picture on its card, in logical pixels
 
 
 class HomeWidget(QWidget):
@@ -49,9 +54,14 @@ class HomeWidget(QWidget):
         card.setObjectName("card")
         row = QHBoxLayout(card)
         row.setContentsMargins(18, 14, 18, 14)
-        icon = QLabel(app.icon)
-        icon.setStyleSheet("font-size: 28px;")
-        icon.setFixedWidth(48)
+        icon = QLabel()
+        path = app.icon_path()
+        if path is not None:
+            icon.setPixmap(scaled_pixmap(path, ICON_SIZE, self.devicePixelRatioF()))
+        else:
+            icon.setText(app.icon)
+            icon.setStyleSheet("font-size: 28px;")
+        icon.setFixedWidth(ICON_SIZE + 16)
         text = QVBoxLayout()
         name = QLabel(app.name)
         name.setObjectName("h2")

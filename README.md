@@ -340,7 +340,8 @@ check, not as exact figures.
 Coding rules for this repository (for people and AI agents) are in **AGENTS.md**.
 
 Copy `hearth/apps/_template`, rename the folder, edit the few lines at the top,
-and restart. It appears in the sidebar. Each tool gets its own settings and data
+and restart. Give it a picture by adding an `icon.png` (`python -m hearth.make_icons`
+draws Hearth's own icons; add yours to it to match the style). It appears in the sidebar. Each tool gets its own settings and data
 folder, and a crash in one tool doesn't stop the others. The template file explains
 the rest.
 

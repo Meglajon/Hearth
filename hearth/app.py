@@ -13,13 +13,14 @@ from typing import Dict, List, Optional
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QPlainTextEdit, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from . import APP_NAME, __version__
+from .core.icons import scaled_pixmap, tool_icon
 from .core.layout import fit_to_screen
 from .core.paths import data_dir
 from .core.settings import Settings
@@ -54,12 +55,7 @@ class MainWindow(QMainWindow):
         logo.setObjectName("appTitle")
         icon_path = Path(__file__).with_name("icon.png")
         if icon_path.exists():
-            dpr = self.devicePixelRatioF() or 1.0
-            pix = QPixmap(str(icon_path)).scaled(int(34 * dpr), int(34 * dpr),
-                                                 Qt.AspectRatioMode.KeepAspectRatio,
-                                                 Qt.TransformationMode.SmoothTransformation)
-            pix.setDevicePixelRatio(dpr)
-            logo.setPixmap(pix)
+            logo.setPixmap(scaled_pixmap(icon_path, 34, self.devicePixelRatioF()))
         logo.setContentsMargins(14, 14, 0, 6)
         title.setContentsMargins(0, 14, 14, 6)
         head = QWidget()
@@ -74,6 +70,7 @@ class MainWindow(QMainWindow):
         self.sidebar = QListWidget()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.sidebar.setIconSize(QSize(22, 22))
         side_col.addWidget(head)
         side_col.addWidget(version)
         side_col.addWidget(self.sidebar, 1)
@@ -86,7 +83,8 @@ class MainWindow(QMainWindow):
 
         self.apps, self.load_errors = discover(settings, self.set_status, self)
         for app in self.apps:
-            item = QListWidgetItem(f"{app.icon}   {app.name}")
+            icon = tool_icon(app)
+            item = QListWidgetItem(icon, app.name) if icon else QListWidgetItem(f"{app.icon}   {app.name}")
             item.setToolTip(app.description)
             self.sidebar.addItem(item)
         self.sidebar.currentRowChanged.connect(self._activate)
