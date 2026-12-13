@@ -25,7 +25,7 @@ from .core.layout import fit_to_screen
 from .core.paths import data_dir
 from .core.settings import Settings
 from .core.subapp import SubApp, discover
-from .core import stallwatch, wheelguard
+from .core import stallwatch, taskbar, wheelguard
 from .core.theme import apply_theme
 
 log = logging.getLogger("hearth")
@@ -197,25 +197,38 @@ def setup_logging() -> str:
     return str(path)
 
 
+def app_icon_path() -> Path:
+    """Hearth's icon file: the .ico (all sizes, for Windows) if it's there, else the .png."""
+    icon = Path(__file__).with_name("icon.ico")
+    return icon if icon.exists() else Path(__file__).with_name("icon.png")
+
+
 def create_app(argv: Optional[List[str]] = None) -> QApplication:
+    # Hearth's own taskbar button rather than Python's: Windows only honours this when
+    # it comes before anything with a window, so before the QApplication
+    taskbar.set_app_id()
     app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)
-    icon = Path(__file__).with_name("icon.ico")
-    if not icon.exists():
-        icon = Path(__file__).with_name("icon.png")
+    icon = app_icon_path()
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
-    if sys.platform.startswith("win"):
-        try:   # show Hearth's own icon in the taskbar rather than Python's
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Hearth.Desktop")
-        except Exception:
-            pass
     apply_theme(app)
     wheelguard.install(app)
     stallwatch.install(app)
     return app
+
+
+def label_taskbar_button(window: QWidget) -> bool:
+    """Give the main window's taskbar button Hearth's name and icon, and make a pin of it
+    start Hearth (rather than a bare Python). Returns True when Windows took them."""
+    try:
+        command = taskbar.relaunch_command(sys.executable, taskbar.hearth_folder())
+        return taskbar.set_window_details(int(window.winId()), command, APP_NAME,
+                                          str(app_icon_path()))
+    except Exception:
+        log.exception("Couldn't label the taskbar button")
+        return False
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -225,6 +238,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     settings = Settings(data_dir() / "settings.json")
     window = MainWindow(settings)
     window.show()
+    label_taskbar_button(window)
     folder = next((a for a in argv[1:] if not a.startswith("-")), None)
     if folder:
         photos = window.open_app("photos")

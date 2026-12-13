@@ -34,6 +34,11 @@ it repairs a damaged setup.
 If Hearth doesn't open after installing, double-click **Start Hearth - show errors.bat**:
 it starts Hearth in a window that shows what went wrong.
 
+While Hearth is open it has its own button on the taskbar, with the Hearth icon. To keep
+it there, right-click that button and choose **Pin to taskbar**: the pin starts Hearth.
+(If you pinned it before version 1.10.2, that pin shows Python's icon and only starts
+Python: unpin it and pin Hearth again.)
+
 ## Photos
 
 ### Clearing out work photos
