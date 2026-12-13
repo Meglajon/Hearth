@@ -453,3 +453,16 @@ def test_photos_works_without_opencv(app, photos):
     assert photos.people_paths() is None and photos.people_line("x.jpg") == ""
     photos._refresh()
     assert photos.model.items
+
+
+@needs_opencv
+def test_carrying_on_after_the_drive_was_unplugged_doesnt_start_again_at_0(app, photos):
+    images = sorted((m for m in photos.items.values() if m.kind == "image"), key=lambda m: m.path)
+    for m in images[:-1]:                              # looked at before the drive went
+        photos.face_store.save_photo(m.path, m.size, m.mtime, [])
+    photos.start_face_scan()
+    assert photos.face_scan is not None
+    expected = (len(images) - 1) * 100 // len(images)
+    assert photos.people_btn.text() == f"People ({expected}%)"
+    assert _wait(app, lambda: photos.face_scan is None)
+    assert photos.face_store.scanned_count()[0] == len(images)      # only one more looked at

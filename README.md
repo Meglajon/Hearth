@@ -214,7 +214,10 @@ only the photos of the people you tick.
    the open folder in the background while you carry on. It reads every photo, so the
    drive needs to be plugged in. For 60,000 photos expect one to three hours,
    depending on the laptop and the drive. Press **Pause** to stop; it picks up where it left
-   off, and once switched on it carries on by itself whenever you open a folder.
+   off, and once switched on it carries on by itself whenever you open a folder. Each
+   photo is saved as soon as it's done, so pausing, closing Hearth or unplugging the
+   drive loses nothing: when it carries on, the % on the **People** button starts from
+   where it got to, not from 0.
 2. On the left, **Unnamed - who are they?** lists piles of faces that look alike,
    biggest first. Click one, type who it is (e.g. *Mum*) and press **Enter**. If a few
    faces in the pile are someone else, select those first and type their name instead.

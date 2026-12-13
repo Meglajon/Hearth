@@ -51,6 +51,8 @@ class PeopleMixin:
         self.face_scan: Optional[FaceScanThread] = None
         self.face_match: Optional[MatchThread] = None
         self._face_token = 0
+        self._face_done_before = 0      # photos already looked at when this run started
+        self._face_photo_count = 0      # photos in the folder, looked at or not
         self._people_cache: Optional[Tuple[Tuple[frozenset, bool], Set[str]]] = None
         self._match_timer = QTimer(self)
         self._match_timer.setSingleShot(True)
@@ -143,10 +145,13 @@ class PeopleMixin:
             if self.is_offline or not self.root:
                 return
             self.settings.set(FACES_ON_KEY, True)
-            todo = self._face_todo()
+            todo, photo_count = self._face_todo()
             if not todo:
                 self._report_face_scan("Every photo here has been looked at.")
                 return
+            # progress counts the whole folder, so after a pause, an unplugged drive or a
+            # restart it carries on from where it was rather than starting again at 0%
+            self._face_done_before, self._face_photo_count = photo_count - len(todo), photo_count
             self._face_token += 1
             scan = FaceScanThread(self._face_token, self.face_db_path, todo, self)
             scan.progress.connect(self._face_progress)
@@ -155,16 +160,27 @@ class PeopleMixin:
             scan.done.connect(self._face_scan_done)
             self.face_scan = scan
             scan.start()
-            self._report_face_scan(f"Looking for people in {len(todo):,} photos…", 0, len(todo))
+            self._report_face_scan(self._face_scan_words(0), self._face_done_before, photo_count)
         except Exception:
             log.exception("Starting to look for faces failed")
             if not quietly:
                 QMessageBox.warning(self, "People", "Couldn't start looking for people. "
                                     "The details are in hearth.log.")
 
-    def _face_todo(self) -> List[Tuple[str, int, float]]:
+    def _face_todo(self) -> Tuple[List[Tuple[str, int, float]], int]:
+        """The photos still to look at as (path, size, modified), and how many photos
+        there are in all."""
         photos = {m.path: (m.size, m.mtime) for m in self.items.values() if m.kind == "image"}
-        return [(path, *photos[path]) for path in sorted(self.face_store.needs_scan(photos))]
+        todo = [(path, *photos[path]) for path in sorted(self.face_store.needs_scan(photos))]
+        return todo, len(photos)
+
+    def _face_scan_words(self, done: int) -> str:
+        """What to say while looking for people, `done` photos into this run."""
+        so_far = self._face_done_before + done
+        text = f"Looking for people… {so_far:,} of {self._face_photo_count:,} photos"
+        if self._face_done_before:
+            text += " (carrying on from where it stopped)"
+        return text
 
     def stop_face_scan(self) -> None:
         """Stop looking for faces (what's been found so far is kept)."""
@@ -182,7 +198,8 @@ class PeopleMixin:
 
     def _face_progress(self, token: int, done: int, total: int) -> None:
         if token == self._face_token:
-            self._report_face_scan(f"Looking for people… {done:,} of {total:,} photos", done, total)
+            self._report_face_scan(self._face_scan_words(done), self._face_done_before + done,
+                                   self._face_photo_count)
 
     def _faces_regrouped(self, token: int) -> None:
         if token == self._face_token:
