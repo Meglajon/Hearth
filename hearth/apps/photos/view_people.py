@@ -63,6 +63,7 @@ class PeopleMixin:
         self._match_timer.setSingleShot(True)
         self._match_timer.setInterval(MATCH_DELAY_MS)
         self._match_timer.timeout.connect(self._rematch)
+        self._init_names_save()
 
     def _build_people_button(self) -> QPushButton:
         self.people_btn = QPushButton("People")
@@ -92,6 +93,7 @@ class PeopleMixin:
                 window.names_changed.connect(self._names_changed)
                 window.scan_wanted.connect(self._scan_wanted)
                 window.forget_wanted.connect(self.forget_faces)
+                window.save_names_wanted.connect(self.save_names_into_photos)
                 window.show_in_library.connect(self.show_photo_in_library)
                 self.people_window = window
             self._report_face_scan()
@@ -409,6 +411,7 @@ class PeopleMixin:
         """Stop the background work and close the face store (Hearth is closing)."""
         self._match_timer.stop()
         self.stop_face_scan()
+        self.stop_saving_names(wait=True)
         if self.face_match is not None:
             self.face_match.wait(15000)
         if self.people_window is not None:

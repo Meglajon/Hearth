@@ -60,6 +60,7 @@ class PeopleWindow(QDialog):
     names_changed = Signal()             # names or faces changed: re-match and refresh
     scan_wanted = Signal(bool)           # True: look for people; False: pause
     forget_wanted = Signal()             # delete all face data
+    save_names_wanted = Signal()         # save the names into the photo files (or stop)
     show_in_library = Signal(str)        # a photo path
 
     def __init__(self, store: FaceStore, preview: Callable[[str], Optional[QImage]], parent=None,
@@ -104,9 +105,15 @@ class PeopleWindow(QDialog):
         self.scan_bar = QProgressBar()
         self.scan_bar.setFixedWidth(180)
         self.scan_bar.setVisible(False)
+        self.save_names_btn = QPushButton("Save names into the photos…")
+        self.save_names_btn.setToolTip(
+            "Write who's in each photo into the photo itself, so Windows and other photo\n"
+            "programs can see the names too. The pictures aren't changed. Needs the drive.")
+        self.save_label = QLabel("")
         self.forget_btn = QPushButton("Delete all face data…")
         self.forget_btn.setToolTip("Forget every face and name Hearth has saved. Your photos aren't touched.")
-        for widget in (self.scan_btn, self.scan_bar, self.scan_label, self.forget_btn):
+        for widget in (self.scan_btn, self.scan_bar, self.scan_label, self.save_names_btn,
+                       self.save_label, self.forget_btn):
             row.addWidget(widget)
         return bar
 
@@ -214,6 +221,7 @@ class PeopleWindow(QDialog):
         self.remove_btn.clicked.connect(lambda *_: self.forget_person())
         self.scan_btn.clicked.connect(lambda *_: self.scan_wanted.emit(not self.is_scanning))
         self.forget_btn.clicked.connect(lambda *_: self._confirm_forget())
+        self.save_names_btn.clicked.connect(lambda *_: self.save_names_wanted.emit())
         self.library_btn.clicked.connect(lambda *_: self.show_in_library.emit(self.preview_path))
         self.faces.installEventFilter(self)
         self.split.splitterMoved.connect(lambda *_: self._save_split())
@@ -559,6 +567,11 @@ class PeopleWindow(QDialog):
             self.scan_bar.setRange(0, total)
             self.scan_bar.setValue(done)
         self.scan_label.setText(text)
+
+    def set_save_state(self, is_saving: bool, text: str) -> None:
+        """Show how saving the names into the photos is going."""
+        self.save_names_btn.setText("Stop saving names" if is_saving else "Save names into the photos…")
+        self.save_label.setText(text)
 
     # ================================================================ keys
     def eventFilter(self, watched, event) -> bool:   # noqa: N802 (Qt's name)

@@ -30,6 +30,7 @@ from .view_files import FilesMixin
 from .view_marks import MarksMixin
 from .view_offline import OfflineMixin
 from .view_people import PeopleMixin
+from .view_people_save import NamesSaveMixin
 from .view_scan import ScanMixin, ScanThread
 from .view_tools import ToolsMixin
 from .view_viewer import ViewerMixin
@@ -41,7 +42,7 @@ SORTS = ["Oldest first", "Newest first", "File name", "Largest first", "Blurries
 
 
 class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin,
-                   BooksMixin, OfflineMixin, PeopleMixin, DetailsMixin, QWidget):
+                   BooksMixin, OfflineMixin, PeopleMixin, NamesSaveMixin, DetailsMixin, QWidget):
     """The Photos screen. Its parts live in the view_*.py mixins: photo books, browsing
     without the drive, people, the big viewer, file changes and so on."""
 

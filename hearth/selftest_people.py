@@ -1,5 +1,6 @@
 """Self-test step for People: find faces in a small folder of portraits, name one person,
-check Hearth suggests the same person in their other photos, and filter by them.
+check Hearth suggests the same person in their other photos, filter by them, and save
+the names into the photo files and take them out again.
 
 Part of selftest.py (which was too long to take it); uses the same check/pump/shot helpers.
 """
@@ -95,6 +96,7 @@ def _find_and_name(photos, folder: str, check: Callable, pump: Callable, wait_fo
     check("People: details say who is in the photo", "Eileen" in names_here, ", ".join(names_here))
     shot(window, "10b_photos_people_filter.png")
     _tag_by_hand(photos, store, check, pump)
+    _save_into_photos(photos, folder, check, wait_for)
 
 
 def _tag_by_hand(photos, store, check: Callable, pump: Callable) -> None:
@@ -116,3 +118,32 @@ def _tag_by_hand(photos, store, check: Callable, pump: Callable) -> None:
           any(s.startswith("Grandad") for s in shown),
           ", ".join(shown))
     people.find.clear()
+
+
+def _save_into_photos(photos, folder: str, check: Callable, wait_for: Callable) -> None:
+    """Save the checked names into the photo files, see they read back with the picture
+    untouched, then take them out again."""
+    from .apps.photos import people_metadata, people_xmp
+
+    first = os.path.join(folder, "trip 1.jpg")
+    with open(first, "rb") as f:
+        original = f.read()
+    told = []
+    photos._tell_names_summary = told.append            # instead of a message box
+    try:
+        photos.start_saving_names()
+        wait_for(lambda: photos.names_save is None, 60)
+        with open(first, "rb") as f:
+            saved = f.read()
+        xmp = people_metadata.jpeg_xmp(saved) or ""
+        check("People: names saved into the photo file",
+              "Eileen" in people_xmp.keywords(xmp) and "Eileen" in people_xmp.regions_by_name(xmp),
+              (told or ["nothing said"])[-1])
+        check("People: the picture itself is unchanged", people_metadata.is_same_picture(original, saved))
+        photos.start_saving_names(is_taking_out=True)
+        wait_for(lambda: photos.names_save is None, 60)
+        with open(first, "rb") as f:
+            check("People: names taken out again, leaving the file as it was", f.read() == original,
+                  (told or ["nothing said"])[-1])
+    finally:
+        del photos._tell_names_summary

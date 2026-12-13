@@ -269,6 +269,32 @@ and names, so nothing you've named before is touched.
 The People window remembers where you put it and how wide you made its columns, and the
 photo beside the faces stays the same size whatever its shape.
 
+#### Saving the names into the photos themselves
+
+**Save names into the photos…** in the People window writes who's in each photo into
+the photo file, so Windows and other photo programs can see the names too. In Windows
+Explorer they show as **Tags** (right-click a photo, Properties, Details), and programs
+such as digiKam read the face boxes as well.
+
+* Only names you've given or checked are saved: Hearth's guesses (blue italics) aren't,
+  until you tick them. People you added by hand are saved without a box.
+* JPEGs keep the names inside them. Only the names part changes: the picture itself,
+  the date, the camera and the location are copied across byte for byte, and the
+  photo's date modified stays the same. Other files (HEIC, PNG, videos) get a small
+  file beside them with the same name plus `.xmp` (e.g. `IMG_0001.HEIC.xmp`).
+* Each photo is checked before it's replaced: the new file is written next to it, read
+  back from the drive, and only used if the picture is identical and the names read
+  back correctly. Otherwise the photo is left exactly as it was and the summary says why.
+* Press it again after naming more people: only photos whose names changed are written
+  again, and names you've renamed or taken off are put right.
+* **Take them out of … photos…** (in the same box) removes Hearth's names again. Keywords
+  and face tags from other programs are never removed, and a name another program had
+  already written stays.
+
+The drive with the photos needs to be plugged in. Hearth keeps a list of every photo it
+has saved names into (in `faces.sqlite`), so it can find them again even after you
+delete all face data; each one is also noted in `hearth.log`.
+
 Hearth only puts a name on a face by itself when it's fairly sure, so expect it to
 miss some faces (side-on, small, blurry, sunglasses) rather than name strangers. Babies
 and children change a lot as they grow: name a few photos from each age.

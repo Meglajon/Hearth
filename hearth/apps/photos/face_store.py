@@ -44,9 +44,13 @@ CREATE TABLE IF NOT EXISTS not_this(
     face INTEGER, person INTEGER, PRIMARY KEY(face, person));
 CREATE TABLE IF NOT EXISTS photo_tags(
     path TEXT, person INTEGER, PRIMARY KEY(path, person));
+CREATE TABLE IF NOT EXISTS names_saved(
+    path TEXT PRIMARY KEY, signature TEXT, size INTEGER, mtime REAL);
 """
 # photo_tags: people you said are in a photo where Hearth didn't find their face (side
 # on, far away, a hat). Added in 1.11; older face files simply get the empty table.
+# names_saved: every photo Hearth has saved names into (1.12), with a fingerprint of
+# what was written, so pressing the button again only rewrites photos that changed.
 
 
 @dataclass
@@ -149,6 +153,7 @@ class FaceStore:
         self.db.executemany("DELETE FROM faces WHERE path=?", rows)
         self.db.executemany("DELETE FROM face_photos WHERE path=?", rows)
         self.db.executemany("DELETE FROM photo_tags WHERE path=?", rows)
+        self.db.executemany("DELETE FROM names_saved WHERE path=?", rows)
         self._drop_orphans()
         self.db.commit()
 
@@ -164,10 +169,13 @@ class FaceStore:
             self.db.execute("UPDATE face_photos SET path=? WHERE path=?", (new, old))
             self.db.execute("DELETE FROM photo_tags WHERE path=?", (new,))
             self.db.execute("UPDATE photo_tags SET path=? WHERE path=?", (new, old))
+            self.db.execute("DELETE FROM names_saved WHERE path=?", (new,))
+            self.db.execute("UPDATE names_saved SET path=? WHERE path=?", (new, old))
         self.db.commit()
 
     def forget_everything(self) -> None:
-        """Delete every face and name (the 'Delete all face data' button)."""
+        """Delete every face and name (the 'Delete all face data' button). The list of
+        photos names were saved into is kept, so they can still be taken out again."""
         for table in ("faces", "face_photos", "people", "not_this", "photo_tags"):
             self.db.execute(f"DELETE FROM {table}")
         self.db.commit()
@@ -289,8 +297,12 @@ class FaceStore:
     def tag_photos(self, paths: Sequence[str], name: str) -> int:
         """Say `name` (a new or existing person) is in these photos, for when Hearth
         didn't find their face. Photos where their face is already named are left as
-        they are. Returns the person's id."""
+        they are, except that a guess of their face there is now confirmed. Returns the
+        person's id."""
         person = self.add_person(name)
+        # you said they're in it, and Hearth's guess agrees: that settles the guess
+        self.db.executemany("UPDATE faces SET status=? WHERE path=? AND person=? AND status=?",
+                            [(CONFIRMED, p, person, SUGGESTED) for p in paths])
         self.db.executemany("INSERT OR IGNORE INTO photo_tags(path, person) VALUES (?,?)",
                             [(p, person) for p in paths])
         self._drop_doubled_tags()
@@ -307,6 +319,42 @@ class FaceStore:
         return list(self.db.execute(
             "SELECT p.id, p.name FROM photo_tags t JOIN people p ON p.id = t.person "
             "WHERE t.path=? ORDER BY p.name", (path,)))
+
+    # ================================================================ saving into the photos
+    def marks_to_save(self) -> Dict[str, List[Tuple[str, Optional[Tuple[float, float, float, float]]]]]:
+        """path -> [(name, face box or None)] for every photo with someone you've said
+        is in it: confirmed faces (with their box) and people added by hand (no box).
+        Hearth's own guesses aren't included until you've checked them."""
+        marks: Dict[str, List[Tuple[str, Optional[Tuple[float, float, float, float]]]]] = {}
+        for path, name, x, y, w, h in self.db.execute(
+                "SELECT f.path, p.name, f.x, f.y, f.w, f.h FROM faces f JOIN people p "
+                "ON p.id = f.person WHERE f.status=? ORDER BY f.path, f.x", (CONFIRMED,)):
+            marks.setdefault(path, []).append((name, (x, y, w, h)))
+        for path, name in self.db.execute(
+                "SELECT t.path, p.name FROM photo_tags t JOIN people p ON p.id = t.person "
+                "ORDER BY t.path, p.name"):
+            marks.setdefault(path, []).append((name, None))
+        return marks
+
+    def names_saved(self) -> Dict[str, Tuple[str, int, float]]:
+        """path -> (fingerprint, size, modified) for every photo names were saved into."""
+        return {path: (sig, size, mtime) for path, sig, size, mtime
+                in self.db.execute("SELECT path, signature, size, mtime FROM names_saved")}
+
+    def note_names_saved(self, saved: Iterable[Tuple[str, str, Tuple[int, float], Tuple[int, float]]]
+                         ) -> None:
+        """Remember photos names were saved into, as (path, fingerprint, (size, modified)
+        before, after); an empty fingerprint means the names were taken out. A photo's
+        new size is noted too, so it isn't looked through for faces again."""
+        for path, signature, before, after in saved:
+            if signature:
+                self.db.execute("INSERT OR REPLACE INTO names_saved(path, signature, size, mtime) "
+                                "VALUES (?,?,?,?)", (path, signature, *after))
+            else:
+                self.db.execute("DELETE FROM names_saved WHERE path=?", (path,))
+            self.db.execute("UPDATE face_photos SET size=?, mtime=? WHERE path=? AND size=? "
+                            "AND mtime=?", (*after, path, *before))
+        self.db.commit()
 
     def _drop_doubled_tags(self) -> None:
         """A hand tag isn't needed where the person's face is named in the same photo."""

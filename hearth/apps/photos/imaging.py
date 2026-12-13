@@ -109,6 +109,20 @@ def thumb_cache_path(cache_dir: Path, path: str, size: int, mtime: float) -> Pat
     return Path(cache_dir) / key[:2] / (key + ".jpg")
 
 
+def carry_thumb(cache_dir: Path, path: str, old_size: int, new_size: int) -> None:
+    """A photo's file grew but its picture didn't change (names were saved into it):
+    keep its thumbnail under the new size too, rather than making it again."""
+    old = thumb_cache_path(cache_dir, path, old_size, 0.0)
+    new = thumb_cache_path(cache_dir, path, new_size, 0.0)
+    if old == new or not old.exists() or new.exists():
+        return
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        new.write_bytes(old.read_bytes())    # a copy: a backup of the photo may still match the old one
+    except OSError:
+        pass                                 # it's only a cache: the thumbnail is made again
+
+
 def find_cached(cache_dir: Path, path: str, size: int, mtime: float) -> Optional[Path]:
     for cp in (thumb_cache_path(cache_dir, path, size, mtime),
                legacy_cache_path(cache_dir, path, size, mtime)):
