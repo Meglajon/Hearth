@@ -39,6 +39,10 @@ it there, right-click that button and choose **Pin to taskbar**: the pin starts 
 (If you pinned it before version 1.10.2, that pin shows Python's icon and only starts
 Python: unpin it and pin Hearth again.)
 
+Hearth's logo is a round, ember-coloured badge with a fireplace. If the Desktop shortcut
+still shows the old square one after updating, Windows is showing a saved copy: it
+catches up after a restart.
+
 ## Photos
 
 ### Clearing out work photos
@@ -47,7 +51,8 @@ Python: unpin it and pin Hearth again.)
    each photo's details; after that the folder opens instantly.
 2. Click **My working pattern…** once: set your hours and working days, and add
    any holidays/days off. Photos taken on days off are never treated as work photos.
-3. *(Optional, but it makes the filter much more precise.)* Under **Where**, click
+3. *(Optional, but it makes the filter much more precise.)* In the filters, under
+   **Work and places → Where**, click
    **Find my workplace from my photos** - it looks for the spot where your
    working-hours photos were taken on the most different days and asks you to
    confirm it (or select a photo taken at work and click **Use selected photo**).
@@ -126,7 +131,12 @@ other photo shown in the browser becomes a tiny tile, placed where its colours m
 
 ### Filtering tips
 
-* **Year** at the top of the filter panel shows one year at a time: pick it from the list,
+* The filter panel has everything for narrowing down the photos, in this order: **Search
+  file names…** and **Clear all**, **Year**, **People**, **What** (type, marks, photo
+  book, shape, quality, blur, repeats), **When**, **Work and places** (Work hours,
+  Evenings & weekends, your working pattern and where photos were taken) and
+  **Camera / phone**. **Filters** above the photos shows or hides it.
+* **Year** near the top of the filter panel shows one year at a time: pick it from the list,
   or click in the box, type the year (**2019**, or just **19**) and press **Enter**. Step
   with **− 1** / **+ 1** (years with no photos are skipped). Choose **All years**, or type
   **all**, to go back to everything.
@@ -235,10 +245,29 @@ only the photos of the people you tick.
 5. **Rename…** changes a name; renaming someone to a name that's already used joins
    the two. **Forget this name…** puts their faces back in the unnamed piles.
 
-In the filters, tick one or more people. With **Only photos with all of them together**
-ticked, every ticked person must be in the photo; otherwise any of them will do.
-**Invert** shows the photos they're *not* in. The details panel lists who is in the
-selected photo.
+In the filters, tick one or more people. Type a few letters in **Type a name…** to
+find someone (*jan*, *barn* or *j b* all find Janis Barnes) and press **Enter** to tick
+them. The list can be sorted by **Most photos**, **First name A–Z** or **Surname A–Z**.
+With **Only photos with all of them together** ticked, every ticked person must be in
+the photo; otherwise any of them will do. **Invert** shows the photos they're *not* in.
+
+#### Saying who's in a photo without leaving the photos
+
+Click a photo: **People in this photo**, at the top of the details panel on the right,
+shows each face Hearth found with a name box beside it.
+
+* Type who it is and press **Enter**. Hearth's guesses are in blue italics: **✓** (or
+  **Enter**) if it's right, or type who it really is. **✕** says it isn't them.
+* **Add someone Hearth didn't find…** is for people it missed (turned away, far off, in
+  a hat): type their name and press **Enter**. With several photos selected, the name
+  goes on all of them. They're listed with 👤; **✕** takes them off again.
+
+Names added this way count everywhere: in the People filter, the totals beside each name
+and **Only photos with all of them together**. They're kept with the rest of the faces
+and names, so nothing you've named before is touched.
+
+The People window remembers where you put it and how wide you made its columns, and the
+photo beside the faces stays the same size whatever its shape.
 
 Hearth only puts a name on a face by itself when it's fairly sure, so expect it to
 miss some faces (side-on, small, blurry, sunglasses) rather than name strangers. Babies

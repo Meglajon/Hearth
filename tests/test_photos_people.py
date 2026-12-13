@@ -430,7 +430,7 @@ def test_find_name_and_filter_by_person(app, photos):
     assert "with Eileen" in photos.filter.describe()
     photos.grid.setCurrentIndex(photos.model.index(0))
     photos._update_info()
-    assert "Eileen" in photos.info_label.text()
+    assert "Eileen" in [e.text() for e in photos.photo_people.face_edits()]
     photos.filter.invert.setChecked(True)              # everyone except Eileen
     photos._refresh()
     assert eileen not in {m.path for m in photos.model.items}

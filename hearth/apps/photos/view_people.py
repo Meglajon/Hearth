@@ -9,13 +9,16 @@ needed and Photos works without them (the People button then says what to do).
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Set, Tuple
 
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
 from .faces import NEEDS_INSTALL
+from .meta import PhotoMeta
+from .photo_people_box import FaceRow, PhotoPeopleBox
+from .people_names import SORT_MOST
 
 if TYPE_CHECKING:
     from .face_store import FaceStore
@@ -26,6 +29,7 @@ log = logging.getLogger("hearth.photos")
 
 MATCH_DELAY_MS = 800        # wait for a burst of naming to finish before re-matching
 FACES_ON_KEY = "faces_on"   # setting: keep looking for people whenever a folder is opened
+PEOPLE_SORT_KEY = "people_sort"     # setting: the order of the People filter list
 
 
 class PeopleMixin:
@@ -54,6 +58,7 @@ class PeopleMixin:
         self._face_done_before = 0      # photos already looked at when this run started
         self._face_photo_count = 0      # photos in the folder, looked at or not
         self._people_cache: Optional[Tuple[Tuple[frozenset, bool], Set[str]]] = None
+        self._people_names: Dict[int, str] = {}     # person id -> name, kept up to date
         self._match_timer = QTimer(self)
         self._match_timer.setSingleShot(True)
         self._match_timer.setInterval(MATCH_DELAY_MS)
@@ -68,6 +73,8 @@ class PeopleMixin:
 
     def _wire_people(self) -> None:
         self.thumbs.ready.connect(self._people_photo_ready)
+        self.filter.people.set_sort_order(self.settings.get(PEOPLE_SORT_KEY, SORT_MOST))
+        self.filter.people.sort_changed.connect(lambda order: self.settings.set(PEOPLE_SORT_KEY, order))
         if self.face_store is not None:
             self._update_people_filter()
 
@@ -80,7 +87,8 @@ class PeopleMixin:
         try:
             if self.people_window is None:
                 from .people_window import PeopleWindow
-                window = PeopleWindow(self.face_store, self._people_preview, self)
+                window = PeopleWindow(self.face_store, self._people_preview, self,
+                                      settings=self.settings)
                 window.names_changed.connect(self._names_changed)
                 window.scan_wanted.connect(self._scan_wanted)
                 window.forget_wanted.connect(self.forget_faces)
@@ -261,7 +269,9 @@ class PeopleMixin:
         if self.face_store is None:
             return
         try:
-            self.filter.people.set_people(self.face_store.people())
+            everyone = self.face_store.people()
+            self._people_names = {p.id: p.name for p in everyone}
+            self.filter.people.set_people(everyone)
         except Exception:
             log.exception("Listing people for the filter failed")
 
@@ -307,6 +317,72 @@ class PeopleMixin:
         except Exception:
             log.exception("Reading who is in a photo failed")
             return ""
+
+    # ================================================================ people in one photo
+    def _build_photo_people(self) -> PhotoPeopleBox:
+        """The details panel's "People in this photo" box."""
+        box = PhotoPeopleBox()
+        box.name_face.connect(lambda face, name: self._change_people(
+            lambda: self.face_store.name_faces([face], name)))
+        box.confirm_face.connect(lambda face: self._change_people(
+            lambda: self.face_store.confirm([face])))
+        box.not_face.connect(lambda face: self._change_people(
+            lambda: self.face_store.not_this_person([face])))
+        box.tag_photos.connect(self._tag_chosen_photos)
+        box.untag_photo.connect(self._untag_current_photo)
+        box.setVisible(False)
+        self.photo_people = box
+        return box
+
+    def _update_photo_people(self, current: Optional[PhotoMeta], selected: List[PhotoMeta]) -> None:
+        """Show who is in the photo being looked at (photos only, not videos)."""
+        box = self.photo_people
+        if self.face_store is None or current is None or current.kind != "image":
+            box.setVisible(False)
+            return
+        try:
+            from .face_store import IGNORED, NAMED, SUGGESTED
+            names = self._people_names
+            rows = [FaceRow(f.id, f.crop, names.get(f.person, "") if f.status in NAMED else "",
+                            f.status == SUGGESTED)
+                    for f in self.face_store.faces_in(current.path) if f.status != IGNORED]
+            images = sum(1 for m in selected if m.kind == "image")
+            box.show_people(rows, self.face_store.tagged_in(current.path),
+                            sorted(names.values(), key=str.casefold), max(1, images),
+                            self.face_store.has_looked_at(current.path))
+            box.setVisible(True)
+        except Exception:
+            log.exception("Showing who is in a photo failed")
+            box.setVisible(False)
+
+    def _tag_chosen_photos(self, name: str) -> None:
+        """Add someone to the selected photos (or the one being looked at)."""
+        paths = [m.path for m in self._selected() if m.kind == "image"]
+        current = self._current()
+        if not paths and current is not None:
+            paths = [current.path]
+        if paths:
+            self._change_people(lambda: self.face_store.tag_photos(paths, name))
+            self.ctx.set_status(f"Added {name} to {len(paths):,} photo{'s' if len(paths) != 1 else ''}.")
+
+    def _untag_current_photo(self, person: int) -> None:
+        current = self._current()
+        if current is not None:
+            self._change_people(lambda: self.face_store.untag_photo(current.path, person))
+
+    def _change_people(self, change: Callable[[], object]) -> None:
+        """Save a change made in the details panel, then show it everywhere."""
+        try:
+            change()
+        except Exception:
+            log.exception("Saving who is in a photo failed")
+            QMessageBox.warning(self, "People", "That couldn't be saved. The details are in "
+                                "hearth.log.")
+            return
+        self._names_changed()
+        if self.people_window is not None and self.people_window.isVisible():
+            self.people_window.refresh()
+        self._update_info()
 
     def faces_gone(self, paths: List[str]) -> None:
         """Photos were deleted through Hearth: forget their faces."""

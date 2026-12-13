@@ -76,7 +76,40 @@ class FilterPanel(QScrollArea):
         col.setContentsMargins(10, 8, 10, 10)
         col.setSpacing(6)
 
-        # ---- year: the quickest way to narrow things down, so it comes first
+        col.addLayout(self._build_search())
+        col.addLayout(self._build_year())
+        # people (filled in by the Photos screen from the faces it has found)
+        self.people = PeopleFilter()
+        col.addWidget(self.people)
+        col.addWidget(self._build_what())
+        col.addWidget(self._build_when())
+        col.addWidget(self._build_work())
+        col.addWidget(self._build_cameras())
+        self.invert = QCheckBox("Invert: show everything that does NOT match")
+        col.addWidget(self.invert)
+        col.addStretch(1)
+
+        self._wire()
+        self.refresh_pattern()
+        self._sync_year()
+
+    # ---- building
+    def _build_search(self) -> QHBoxLayout:
+        """The file-name search and Clear all filters, at the top of the filters."""
+        row = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search file names…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setToolTip("Show only photos whose file name contains this")
+        self.clear_btn = QPushButton("Clear all")
+        self.clear_btn.setToolTip("Clear all filters, including the search")
+        self.clear_btn.clicked.connect(lambda *_: self.clear())
+        row.addWidget(self.search, 1)
+        row.addWidget(self.clear_btn)
+        return row
+
+    def _build_year(self) -> QHBoxLayout:
+        """The Year row: the quickest way to narrow things down."""
         yrow = QHBoxLayout()
         yrow.setSpacing(4)
         ylabel = QLabel("Year")
@@ -103,43 +136,51 @@ class FilterPanel(QScrollArea):
         yrow.addWidget(self.year_prev)
         yrow.addWidget(self.year, 1)
         yrow.addWidget(self.year_next)
-        col.addLayout(yrow)
 
-        # ---- quick presets
-        quick = QGroupBox("Quick filters")
-        q = QVBoxLayout(quick)
-        row = QHBoxLayout()
-        self.work_btn = QPushButton("Work hours")
-        self.work_btn.setToolTip("Show photos taken during your working hours on working days,\n"
-                                 "skipping bank holidays and your days off. Click again to turn off.")
-        self.weekend_btn = QPushButton("Evenings && weekends")
-        self.weekend_btn.setToolTip("The opposite: everything taken outside working hours.\n"
-                                    "Click again to turn off.")
-        for b in (self.work_btn, self.weekend_btn):
-            b.setCheckable(True)                    # lit up only while that filter is applied
-        self.work_btn.clicked.connect(
-            lambda *_: self.apply_work_preset() if self.work_btn.isChecked() else self.clear())
-        self.weekend_btn.clicked.connect(
-            lambda *_: self.apply_personal_preset() if self.weekend_btn.isChecked() else self.clear())
-        row.addWidget(self.work_btn)
-        row.addWidget(self.weekend_btn)
-        q.addLayout(row)
-        row2 = QHBoxLayout()
-        clear = QPushButton("Clear all filters")
-        clear.clicked.connect(lambda *_: self.clear())
-        self.clear_btn = clear
-        pattern_btn = QPushButton("My working pattern…")
-        pattern_btn.clicked.connect(lambda *_: self.edit_pattern.emit())
-        row2.addWidget(clear)
-        row2.addWidget(pattern_btn)
-        q.addLayout(row2)
-        col.addWidget(quick)
+        return yrow
 
-        # ---- people (filled in by the Photos screen from the faces it has found)
-        self.people = PeopleFilter()
-        col.addWidget(self.people)
+    def _build_what(self) -> QWidget:
+        """Type, mark, photo book, shape, quality, blur and repeats."""
+        what = QGroupBox("What")
+        wt = QFormLayout(what)
+        wt.setContentsMargins(6, 6, 6, 6)
+        self.kind = QComboBox()
+        self.kind.addItems([c[0] for c in self.TYPE_CHOICES])
+        self.mark = QComboBox()
+        self.mark.addItems([c[0] for c in self.MARK_CHOICES])
+        self.book = QComboBox()
+        self.book.addItems(self.BOOK_CHOICES)
+        wt.addRow("Type", self.kind)
+        wt.addRow("Marked", self.mark)
+        wt.addRow("Book", self.book)
+        self.shape = QComboBox()
+        self.shape.addItems(["Any", "Landscape", "Portrait", "Square-ish"])
+        wt.addRow("Shape", self.shape)
+        self.min_mp = QComboBox()
+        self.min_mp.addItems(["Any size", "At least 2 MP", "At least 5 MP", "At least 8 MP"])
+        self.min_mp.setToolTip("Leave out small pictures (screenshots, WhatsApp, web images)\n"
+                               "that won't print well. 2 MP is fine for a 6x4 print.")
+        wt.addRow("Quality", self.min_mp)
+        self.blurry = QCheckBox("Possibly blurry (softest 10%)")
+        self.blurry.setToolTip("The least sharp tenth of the photos analysed so far.\n"
+                               "A rough guide: night shots and plain subjects also score low.")
+        wt.addRow(self.blurry)
+        self.hide_blurry = QCheckBox("Hide possibly blurry (softest 10%)")
+        wt.addRow(self.hide_blurry)
+        self.hide_copies = QCheckBox("Hide copies - show one of each")
+        self.hide_copies.setToolTip("Edited versions (~2), '(1)' and '- Copy' files, and identical\n"
+                                    "pictures saved under other names: only the best one is shown.")
+        wt.addRow(self.hide_copies)
+        self.hide_similar = QCheckBox("Hide repeats - best shot of each moment")
+        self.hide_similar.setToolTip("Shots taken within a few seconds of each other, or similar\n"
+                                     "shots of the same scene within two minutes, count as one\n"
+                                     "moment: only the best (Keep-marked, then sharpest) is shown.")
+        wt.addRow(self.hide_similar)
 
-        # ---- when
+        return what
+
+    def _build_when(self) -> QWidget:
+        """Dates, days of the week and times of day."""
         when = QGroupBox("When")
         w = QVBoxLayout(when)
         self.use_dates = QCheckBox("Between dates")
@@ -194,11 +235,41 @@ class FilterPanel(QScrollArea):
         w.addWidget(self.skip_bank)
         w.addWidget(self.skip_off)
         w.addWidget(self.trusted)
-        col.addWidget(when)
 
-        # ---- where
-        where = QGroupBox("Where")
-        wh = QVBoxLayout(where)
+        return when
+
+    def _build_work(self) -> QWidget:
+        """Work-hours presets, the working pattern and where photos were taken."""
+        work = QGroupBox("Work and places")
+        q = QVBoxLayout(work)
+        row = QHBoxLayout()
+        self.work_btn = QPushButton("Work hours")
+        self.work_btn.setToolTip("Show photos taken during your working hours on working days,\n"
+                                 "skipping bank holidays and your days off. Click again to turn off.")
+        self.weekend_btn = QPushButton("Evenings && weekends")
+        self.weekend_btn.setToolTip("The opposite: everything taken outside working hours.\n"
+                                    "Click again to turn off.")
+        for b in (self.work_btn, self.weekend_btn):
+            b.setCheckable(True)                    # lit up only while that filter is applied
+        self.work_btn.clicked.connect(
+            lambda *_: self.apply_work_preset() if self.work_btn.isChecked() else self.clear())
+        self.weekend_btn.clicked.connect(
+            lambda *_: self.apply_personal_preset() if self.weekend_btn.isChecked() else self.clear())
+        row.addWidget(self.work_btn)
+        row.addWidget(self.weekend_btn)
+        q.addLayout(row)
+        pattern_btn = QPushButton("My working pattern…")
+        pattern_btn.setToolTip("Your working hours and days, holidays and days off")
+        pattern_btn.clicked.connect(lambda *_: self.edit_pattern.emit())
+        q.addWidget(pattern_btn)
+        self._add_where(q)
+        return work
+
+    def _add_where(self, wh: QVBoxLayout) -> None:
+        """Where photos were taken: at work, away from it, with or without a location."""
+        where = QLabel("Where")
+        where.setObjectName("muted")
+        wh.addWidget(where)
         self.place = QComboBox()
         self.place.addItems(self.PLACE_CHOICES)
         wh.addWidget(self.place)
@@ -208,7 +279,7 @@ class FilterPanel(QScrollArea):
         self.radius.setRange(50, 50000)
         self.radius.setSingleStep(50)
         self.radius.setSuffix(" m")
-        self.radius.setValue(pattern.radius)
+        self.radius.setValue(self.pattern.radius)
         rrow.addWidget(self.radius)
         rrow.addWidget(QLabel("of work"))
         rrow.addStretch(1)
@@ -231,59 +302,19 @@ class FilterPanel(QScrollArea):
         prow.addWidget(place_btn)
         prow.addWidget(self.map_btn)
         wh.addLayout(prow)
-        col.addWidget(where)
 
-        # ---- what
-        what = QGroupBox("What")
-        wt = QFormLayout(what)
-        wt.setContentsMargins(6, 6, 6, 6)
-        self.kind = QComboBox()
-        self.kind.addItems([c[0] for c in self.TYPE_CHOICES])
-        self.mark = QComboBox()
-        self.mark.addItems([c[0] for c in self.MARK_CHOICES])
-        self.book = QComboBox()
-        self.book.addItems(self.BOOK_CHOICES)
-        wt.addRow("Type", self.kind)
-        wt.addRow("Marked", self.mark)
-        wt.addRow("Book", self.book)
-        self.shape = QComboBox()
-        self.shape.addItems(["Any", "Landscape", "Portrait", "Square-ish"])
-        wt.addRow("Shape", self.shape)
-        self.min_mp = QComboBox()
-        self.min_mp.addItems(["Any size", "At least 2 MP", "At least 5 MP", "At least 8 MP"])
-        self.min_mp.setToolTip("Leave out small pictures (screenshots, WhatsApp, web images)\n"
-                               "that won't print well. 2 MP is fine for a 6x4 print.")
-        wt.addRow("Quality", self.min_mp)
-        self.blurry = QCheckBox("Possibly blurry (softest 10%)")
-        self.blurry.setToolTip("The least sharp tenth of the photos analysed so far.\n"
-                               "A rough guide: night shots and plain subjects also score low.")
-        wt.addRow(self.blurry)
-        self.hide_blurry = QCheckBox("Hide possibly blurry (softest 10%)")
-        wt.addRow(self.hide_blurry)
-        self.hide_copies = QCheckBox("Hide copies - show one of each")
-        self.hide_copies.setToolTip("Edited versions (~2), '(1)' and '- Copy' files, and identical\n"
-                                    "pictures saved under other names: only the best one is shown.")
-        wt.addRow(self.hide_copies)
-        self.hide_similar = QCheckBox("Hide repeats - best shot of each moment")
-        self.hide_similar.setToolTip("Shots taken within a few seconds of each other, or similar\n"
-                                     "shots of the same scene within two minutes, count as one\n"
-                                     "moment: only the best (Keep-marked, then sharpest) is shown.")
-        wt.addRow(self.hide_similar)
-        col.addWidget(what)
-
+    def _build_cameras(self) -> QWidget:
+        """Which cameras and phones to show."""
         cam = QGroupBox("Camera / phone")
         c = QVBoxLayout(cam)
         self.cameras = QListWidget()
         self.cameras.setMaximumHeight(110)
         self.cameras.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         c.addWidget(self.cameras)
-        col.addWidget(cam)
 
-        self.invert = QCheckBox("Invert: show everything that does NOT match")
-        col.addWidget(self.invert)
-        col.addStretch(1)
+        return cam
 
-        # ---- wiring
+    def _wire(self) -> None:
         # changing a date or time turns its filter on (the boxes were greyed out before,
         # which made it look as if dates couldn't be changed)
         for d in (self.date_from, self.date_to):
@@ -310,8 +341,6 @@ class FilterPanel(QScrollArea):
             b.toggled.connect(self._emit)
         self.people.changed.connect(self._emit)
         self.radius.valueChanged.connect(self._radius_changed)
-        self.refresh_pattern()
-        self._sync_year()
 
     # ---- state
     def _emit(self, *_args) -> None:

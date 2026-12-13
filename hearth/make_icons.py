@@ -1,5 +1,5 @@
-"""Draws Hearth's icons: the app logo (a fireplace with a log fire on a dark tile) and one
-coloured tile per tool, in the same style. A developer tool, not used while Hearth runs:
+"""Draws Hearth's icons: the app logo (a fireplace with its fire on a round, ember-coloured
+badge) and one coloured tile per tool. A developer tool, not used while Hearth runs:
 
     python -m hearth.make_icons
 
@@ -24,6 +24,10 @@ STONE = (246, 234, 214, 255)
 STONE_SHADE = (222, 204, 178, 255)
 OPENING = (28, 20, 22, 255)
 FLAME_OUTER, FLAME_MIDDLE, FLAME_INNER = (240, 98, 34, 255), (252, 156, 38, 255), (255, 226, 120, 255)
+BADGE_TOP, BADGE_BOTTOM = (255, 166, 72), (214, 62, 28)     # the logo's round badge: embers
+BADGE_RIM = (150, 40, 20, 255)
+CREAM = (255, 244, 228, 255)
+HEARTH_DARK = (74, 26, 20, 255)                             # inside the fireplace
 
 # top and bottom of each tool's tile gradient
 TOOL_COLOURS: Dict[str, Tuple[Colour, Colour]] = {
@@ -34,8 +38,10 @@ TOOL_COLOURS: Dict[str, Tuple[Colour, Colour]] = {
 
 
 # ===== building blocks
-def gradient_tile(size: int, top: Colour, bottom: Colour, radius_share: float = 0.22) -> Image.Image:
-    """A rounded square filled with a top-to-bottom gradient and a faint sheen at the top."""
+def gradient_tile(size: int, top: Colour, bottom: Colour, radius_share: float = 0.22,
+                  soft_sheen: bool = False) -> Image.Image:
+    """A rounded square filled with a top-to-bottom gradient and a faint sheen at the top
+    (blurred into the colour with soft_sheen, rather than ending in a crisp line)."""
     column = Image.new("RGBA", (1, size))
     for y in range(size):
         share = y / (size - 1)
@@ -44,6 +50,8 @@ def gradient_tile(size: int, top: Colour, bottom: Colour, radius_share: float = 
     sheen = Image.new("RGBA", (size, size), (255, 255, 255, 0))
     ImageDraw.Draw(sheen).ellipse([-size * 0.3, -size * 0.75, size * 1.3, size * 0.42],
                                   fill=(255, 255, 255, 26))
+    if soft_sheen:
+        sheen = sheen.filter(ImageFilter.GaussianBlur(size * 0.06))
     fill = Image.alpha_composite(fill, sheen)
     mask = Image.new("L", (size, size), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=int(size * radius_share),
@@ -95,79 +103,72 @@ def finish(big: Image.Image, size: int) -> Image.Image:
 
 
 # ===== the app logo
-def _fire_glow(canvas: Image.Image, cx: float, base: float, size: int, strength: int) -> Image.Image:
-    glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse([cx - size * 0.42, base - size * 0.40, cx + size * 0.42, base + size * 0.02],
-                                 fill=(255, 128, 36, strength))   # lights the wall either side of the fireplace
-    return Image.alpha_composite(canvas, glow.filter(ImageFilter.GaussianBlur(size * 0.06)))
+def round_badge(size: int, top: Colour = BADGE_TOP, bottom: Colour = BADGE_BOTTOM) -> Image.Image:
+    """A circle filled with a top-to-bottom gradient, a soft sheen and a thin darker rim;
+    see-through outside the circle."""
+    tile = gradient_tile(size, top, bottom, radius_share=0.5, soft_sheen=True)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, size - 1, size - 1], fill=255)
+    badge = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    badge.paste(tile, (0, 0), mask)
+    rim = max(1, int(size * 0.018))
+    ImageDraw.Draw(badge).ellipse([rim / 2, rim / 2, size - 1 - rim / 2, size - 1 - rim / 2],
+                                  outline=BADGE_RIM, width=rim)
+    return badge
 
 
-def _logs(draw: ImageDraw.ImageDraw, cx: float, base: float, size: int) -> None:
-    """Two logs crossed under the flame, cut ends showing."""
-    bark, bark_edge, end_grain = (132, 74, 42, 255), (86, 46, 26, 255), (214, 156, 104, 255)
-    half, thick = size * 0.12, size * 0.032
-    for direction in (1, -1):                   # the second log is drawn over the first
-        low = (cx - direction * half, base)
-        high = (cx + direction * half * 0.95, base - thick * 2.6)
-        draw.line([low, high], fill=bark_edge, width=int(thick * 2.3))
-        draw.line([low, high], fill=bark, width=int(thick * 1.7))
-        draw.ellipse([high[0] - thick * 0.8, high[1] - thick * 1.1, high[0] + thick * 0.8,
-                      high[1] + thick * 1.1], fill=bark_edge)
-        draw.ellipse([high[0] - thick * 0.55, high[1] - thick * 0.85, high[0] + thick * 0.55,
-                      high[1] + thick * 0.85], fill=end_grain)
-
-
-def _flame(draw: ImageDraw.ImageDraw, cx: float, base: float, size: int) -> None:
-    draw.polygon(teardrop(cx - size * 0.075, base, size * 0.20, size * 0.12, 1.5, lean=-0.25), fill=FLAME_OUTER)
-    draw.polygon(teardrop(cx + size * 0.08, base, size * 0.22, size * 0.12, 1.5, lean=0.25), fill=FLAME_OUTER)
-    draw.polygon(teardrop(cx, base, size * 0.40, size * 0.22, 1.7, lean=0.10), fill=FLAME_OUTER)
-    draw.polygon(teardrop(cx + size * 0.004, base, size * 0.29, size * 0.155, 1.6, lean=-0.07), fill=FLAME_MIDDLE)
-    draw.polygon(teardrop(cx, base, size * 0.16, size * 0.085, 1.4, lean=0.05), fill=FLAME_INNER)
+def _logo_flame(draw: ImageDraw.ImageDraw, cx: float, base: float, size: int, scale: float = 1.0) -> None:
+    """Three layers of flame standing on `base`, sized to the opening."""
+    s = size * scale
+    draw.polygon(teardrop(cx, base, s * 0.30, s * 0.19, 1.6, lean=0.10), fill=(255, 140, 40, 255))
+    draw.polygon(teardrop(cx + s * 0.004, base, s * 0.21, s * 0.13, 1.5, lean=-0.08), fill=(255, 196, 70, 255))
+    draw.polygon(teardrop(cx, base, s * 0.11, s * 0.07, 1.3, lean=0.05), fill=(255, 245, 200, 255))
 
 
 def draw_logo(size: int) -> Image.Image:
-    """The full fireplace: stone surround and mantel, log fire, warm glow on the tile."""
+    """The full logo: a cream fireplace - mantel, surround and hearth stone - with a fire
+    in its arched opening, on a round ember-coloured badge."""
     big = size * SUPERSAMPLE
-    image = gradient_tile(big, (46, 56, 78), (20, 24, 34))
-    image = _fire_glow(image, big / 2, big * 0.78, big, 55)
+    image = round_badge(big)
+    shadow = Image.new("L", image.size, 0)
+    _fireplace(ImageDraw.Draw(shadow), big, fill=255)
+    shadow = ImageChops.offset(shadow.filter(ImageFilter.GaussianBlur(big * 0.02)), 0, int(big * 0.015))
+    dark = Image.new("RGBA", image.size, (90, 20, 10, 255))
+    dark.putalpha(ImageChops.multiply(shadow.point(lambda v: int(v * 0.45)), image.getchannel("A")))
+    image = Image.alpha_composite(image, dark)
     draw = ImageDraw.Draw(image)
-    cx = big / 2
-    # mantel shelf and the stone surround below it
-    draw.rounded_rectangle([big * 0.13, big * 0.17, big * 0.87, big * 0.26], radius=int(big * 0.025), fill=STONE)
-    draw.rectangle([big * 0.18, big * 0.24, big * 0.82, big * 0.27], fill=STONE_SHADE)
-    draw.rectangle([big * 0.19, big * 0.27, big * 0.81, big * 0.80], fill=STONE)
-    opening = arch(big * 0.31, big * 0.36, big * 0.69, big * 0.80)
-    draw.polygon(opening, fill=OPENING)
-    # firelight inside the opening
-    light = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ImageDraw.Draw(light).ellipse([cx - big * 0.17, big * 0.56, cx + big * 0.17, big * 0.92],
-                                  fill=(255, 110, 30, 150))
-    light = light.filter(ImageFilter.GaussianBlur(big * 0.04))
+    opening = _fireplace(draw, big, fill=CREAM)
+    draw.polygon(opening, fill=HEARTH_DARK)
+    glow = Image.new("RGBA", image.size, (0, 0, 0, 0))     # firelight on the back of the opening
+    ImageDraw.Draw(glow).ellipse([big * 0.38, big * 0.56, big * 0.62, big * 0.80], fill=(255, 110, 30, 170))
+    glow = glow.filter(ImageFilter.GaussianBlur(big * 0.035))
     inside = Image.new("L", image.size, 0)
     ImageDraw.Draw(inside).polygon(opening, fill=255)
-    light.putalpha(ImageChops.multiply(light.getchannel("A"), inside))
-    image = Image.alpha_composite(image, light)
-    draw = ImageDraw.Draw(image)
-    base = big * 0.75
-    _flame(draw, cx, base, big)
-    _logs(draw, cx, big * 0.785, big)
-    # hearth stone across the bottom
-    draw.rounded_rectangle([big * 0.10, big * 0.79, big * 0.90, big * 0.865], radius=int(big * 0.02), fill=STONE)
-    draw.rectangle([big * 0.12, big * 0.84, big * 0.88, big * 0.865], fill=STONE_SHADE)
+    glow.putalpha(ImageChops.multiply(glow.getchannel("A"), inside))
+    image = Image.alpha_composite(image, glow)
+    _logo_flame(ImageDraw.Draw(image), big / 2, big * 0.715, big)
     return finish(image, size)
 
 
+def _fireplace(draw: ImageDraw.ImageDraw, big: int, fill) -> List[Tuple[float, float]]:
+    """Mantel, surround and hearth stone in `fill`; returns the arched opening's outline
+    (not drawn) so the caller can fill it."""
+    draw.rounded_rectangle([big * 0.22, big * 0.25, big * 0.78, big * 0.33], radius=int(big * 0.025), fill=fill)
+    draw.rectangle([big * 0.28, big * 0.32, big * 0.72, big * 0.72], fill=fill)
+    draw.rounded_rectangle([big * 0.20, big * 0.70, big * 0.80, big * 0.77], radius=int(big * 0.02), fill=fill)
+    return arch(big * 0.37, big * 0.41, big * 0.63, big * 0.72)
+
+
 def draw_small_logo(size: int) -> Image.Image:
-    """For 16-32 px: fewer, bolder shapes that stay readable on a taskbar."""
+    """For 16-32 px: the badge, the fireplace and one bold flame, readable on a taskbar."""
     big = size * SUPERSAMPLE
-    image = gradient_tile(big, (46, 56, 78), (20, 24, 34))
+    image = round_badge(big)
     draw = ImageDraw.Draw(image)
-    cx = big / 2
-    draw.rectangle([big * 0.10, big * 0.14, big * 0.90, big * 0.27], fill=STONE)
-    draw.rectangle([big * 0.16, big * 0.24, big * 0.84, big * 0.86], fill=STONE)
-    draw.polygon(arch(big * 0.30, big * 0.34, big * 0.70, big * 0.86), fill=OPENING)
-    draw.polygon(teardrop(cx, big * 0.84, big * 0.46, big * 0.34, 1.5, lean=0.06), fill=(246, 118, 34, 255))
-    draw.polygon(teardrop(cx, big * 0.84, big * 0.22, big * 0.17, 1.3), fill=(255, 214, 90, 255))
+    draw.rectangle([big * 0.20, big * 0.22, big * 0.80, big * 0.34], fill=CREAM)
+    draw.rectangle([big * 0.26, big * 0.30, big * 0.74, big * 0.80], fill=CREAM)
+    draw.polygon(arch(big * 0.36, big * 0.40, big * 0.64, big * 0.80), fill=HEARTH_DARK)
+    draw.polygon(teardrop(big / 2, big * 0.79, big * 0.34, big * 0.24, 1.5, lean=0.06), fill=(255, 150, 40, 255))
+    draw.polygon(teardrop(big / 2, big * 0.79, big * 0.16, big * 0.12, 1.3), fill=(255, 236, 150, 255))
     return finish(image, size)
 
 

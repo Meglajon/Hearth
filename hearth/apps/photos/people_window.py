@@ -8,15 +8,16 @@ from __future__ import annotations
 import logging
 from typing import Callable, List, Optional, Tuple
 
-from PySide6.QtCore import QEvent, QItemSelectionModel, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QItemSelectionModel, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCompleter, QDialog, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
                                QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSplitter,
                                QVBoxLayout, QWidget)
 
-from ...core.layout import flow_bar
+from ...core.layout import ElidedLabel, flow_bar
 from .face_store import CONFIRMED, SUGGESTED, Face, FaceStore
+from .people_preview import FacePhoto
 
 log = logging.getLogger("hearth.photos")
 
@@ -26,6 +27,9 @@ SHOW_AT_ONCE = 400      # faces shown before "Show more"
 MAX_PILES = 300         # unnamed piles listed (the rest are smaller still)
 
 PERSON, PILE, LONE, IGNORED_VIEW = "person", "pile", "lone", "ignored"
+SPLIT_KEY = "people_window_split"       # setting: widths of the three columns
+PLACE_KEY = "people_window_place"       # setting: where the window was, [x, y, width, height]
+DEFAULT_SPLIT = [260, 640, 280]
 
 
 def view_key(kind: str, ident: Optional[int]) -> str:
@@ -58,19 +62,22 @@ class PeopleWindow(QDialog):
     forget_wanted = Signal()             # delete all face data
     show_in_library = Signal(str)        # a photo path
 
-    def __init__(self, store: FaceStore, preview: Callable[[str], Optional[QImage]], parent=None):
+    def __init__(self, store: FaceStore, preview: Callable[[str], Optional[QImage]], parent=None,
+                 settings=None):
         super().__init__(parent)
-        self.store, self.preview = store, preview
+        self.store, self.preview, self.settings = store, preview, settings
         self.view: Tuple[str, Optional[int]] = ("", None)
         self.only_to_check = True
         self.limit = SHOW_AT_ONCE
         self.preview_path = ""
         self.is_scanning = False
+        self._has_shown = False
         self.setWindowTitle("People")
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.resize(1180, 760)
         self._build_ui()
         self._wire()
+        self._restore_place()
         self.refresh()
 
     # ================================================================ building
@@ -82,7 +89,9 @@ class PeopleWindow(QDialog):
         split.addWidget(self._build_faces())
         split.addWidget(self._build_preview())
         split.setStretchFactor(1, 1)
-        split.setSizes([260, 640, 280])
+        split.setChildrenCollapsible(False)
+        split.setSizes(DEFAULT_SPLIT)
+        self.split = split
         col.addWidget(split, 1)
         col.addWidget(self._build_actions())
 
@@ -145,22 +154,18 @@ class PeopleWindow(QDialog):
         box = QWidget()
         col = QVBoxLayout(box)
         col.setContentsMargins(0, 0, 0, 0)
-        self.photo = QLabel("Click a face to see the photo it's from.")
-        self.photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.photo.setMinimumSize(240, 200)
-        self.photo.setWordWrap(True)
-        self.photo_name = QLabel("")
-        self.photo_name.setWordWrap(True)
+        # one-line labels, so a long folder name or many names can't change the layout
+        self.photo = FacePhoto()
+        self.photo.show_text("Click a face to see the photo it's from.")
+        self.photo_name = ElidedLabel("", max_width=4000, min_width=60)
         self.photo_name.setStyleSheet("color: #9aa0a8;")
-        self.in_photo = QLabel("")
-        self.in_photo.setWordWrap(True)
+        self.in_photo = ElidedLabel("", max_width=4000, min_width=60)
         self.library_btn = QPushButton("Show in the library")
         self.library_btn.setEnabled(False)
-        col.addWidget(self.photo)
+        col.addWidget(self.photo, 1)
         col.addWidget(self.photo_name)
         col.addWidget(self.in_photo)
         col.addWidget(self.library_btn)
-        col.addStretch(1)
         return box
 
     def _build_actions(self) -> QWidget:
@@ -211,6 +216,7 @@ class PeopleWindow(QDialog):
         self.forget_btn.clicked.connect(lambda *_: self._confirm_forget())
         self.library_btn.clicked.connect(lambda *_: self.show_in_library.emit(self.preview_path))
         self.faces.installEventFilter(self)
+        self.split.splitterMoved.connect(lambda *_: self._save_split())
         QShortcut(QKeySequence("Ctrl+A"), self.faces, activated=self.faces.selectAll)
 
     # ================================================================ filling the lists
@@ -385,8 +391,7 @@ class PeopleWindow(QDialog):
 
     def _clear_preview(self) -> None:
         self.preview_path = ""
-        self.photo.setPixmap(QPixmap())
-        self.photo.setText("")
+        self.photo.show_text("")
         self.photo_name.setText("")
         self.in_photo.setText("")
         self.library_btn.setEnabled(False)
@@ -432,19 +437,9 @@ class PeopleWindow(QDialog):
     def _draw_preview(self, face: Face) -> None:
         image = self.preview(face.path)
         if image is None or image.isNull():
-            self.photo.setPixmap(QPixmap())
-            self.photo.setText("Loading the photo…")
+            self.photo.show_text("Loading the photo…")
             return
-        pixmap = QPixmap.fromImage(image).scaled(
-            self.photo.width(), max(200, self.photo.height()), Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation)
-        painter = QPainter(pixmap)
-        painter.setPen(QPen(QColor("#ffcc33"), 3))
-        x, y, w, h = face.box
-        painter.drawRect(QRectF(x * pixmap.width(), y * pixmap.height(),
-                                w * pixmap.width(), h * pixmap.height()))
-        painter.end()
-        self.photo.setPixmap(pixmap)
+        self.photo.show_photo(image, face.box)
 
     def photo_ready(self, path: str) -> None:
         """A photo's thumbnail has arrived: draw it if it's the one waited for."""
@@ -520,6 +515,39 @@ class PeopleWindow(QDialog):
                                 "Your photos aren't touched, but you'd have to name everyone "
                                 "again.") == QMessageBox.StandardButton.Yes:
             self.forget_wanted.emit()
+
+    # ================================================================ staying where it's put
+    def _save_split(self) -> None:
+        if self.settings is not None:
+            self.settings.set(SPLIT_KEY, self.split.sizes())
+
+    def _restore_place(self) -> None:
+        """Put the window and its columns back where they were last time."""
+        if self.settings is None:
+            return
+        place = self.settings.get(PLACE_KEY, None)
+        if isinstance(place, list) and len(place) == 4:
+            rect = QRect(*[int(n) for n in place])
+            screen = self.screen().availableGeometry() if self.screen() is not None else None
+            if screen is None or screen.intersects(rect):     # not on a screen that's gone
+                self.setGeometry(rect)
+
+    def showEvent(self, event) -> None:             # noqa: N802 (Qt's name)
+        super().showEvent(event)
+        if self.settings is not None and not self._has_shown:
+            # the columns, once the window has its size (before, Qt would rescale them)
+            sizes = self.settings.get(SPLIT_KEY, None)
+            if (isinstance(sizes, list) and len(sizes) == 3
+                    and all(isinstance(n, int) and n > 0 for n in sizes)):
+                self.split.setSizes(sizes)
+        self._has_shown = True
+
+    def hideEvent(self, event) -> None:             # noqa: N802 (Qt's name)
+        if self.settings is not None:
+            rect = self.geometry()
+            self.settings.set(PLACE_KEY, [rect.x(), rect.y(), rect.width(), rect.height()])
+            self._save_split()
+        super().hideEvent(event)
 
     # ================================================================ progress
     def set_scan_state(self, is_scanning: bool, text: str, done: int = 0, total: int = 0) -> None:

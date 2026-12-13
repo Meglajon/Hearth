@@ -42,7 +42,11 @@ CREATE TABLE IF NOT EXISTS people(
     id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS not_this(
     face INTEGER, person INTEGER, PRIMARY KEY(face, person));
+CREATE TABLE IF NOT EXISTS photo_tags(
+    path TEXT, person INTEGER, PRIMARY KEY(path, person));
 """
+# photo_tags: people you said are in a photo where Hearth didn't find their face (side
+# on, far away, a hat). Added in 1.11; older face files simply get the empty table.
 
 
 @dataclass
@@ -129,6 +133,10 @@ class FaceStore:
     def _drop_orphans(self) -> None:
         self.db.execute("DELETE FROM not_this WHERE face NOT IN (SELECT id FROM faces)")
 
+    def has_looked_at(self, path: str) -> bool:
+        """True when Hearth has looked for faces in this photo."""
+        return self.db.execute("SELECT 1 FROM face_photos WHERE path=?", (path,)).fetchone() is not None
+
     def scanned_count(self) -> Tuple[int, int]:
         """(photos looked at, faces found)."""
         photos = self.db.execute("SELECT COUNT(*) FROM face_photos").fetchone()[0]
@@ -140,6 +148,7 @@ class FaceStore:
         rows = [(p,) for p in paths]
         self.db.executemany("DELETE FROM faces WHERE path=?", rows)
         self.db.executemany("DELETE FROM face_photos WHERE path=?", rows)
+        self.db.executemany("DELETE FROM photo_tags WHERE path=?", rows)
         self._drop_orphans()
         self.db.commit()
 
@@ -153,11 +162,13 @@ class FaceStore:
             self.db.execute("UPDATE faces SET path=? WHERE path=?", (new, old))
             self.db.execute("DELETE FROM face_photos WHERE path=?", (new,))
             self.db.execute("UPDATE face_photos SET path=? WHERE path=?", (new, old))
+            self.db.execute("DELETE FROM photo_tags WHERE path=?", (new,))
+            self.db.execute("UPDATE photo_tags SET path=? WHERE path=?", (new, old))
         self.db.commit()
 
     def forget_everything(self) -> None:
         """Delete every face and name (the 'Delete all face data' button)."""
-        for table in ("faces", "face_photos", "people", "not_this"):
+        for table in ("faces", "face_photos", "people", "not_this", "photo_tags"):
             self.db.execute(f"DELETE FROM {table}")
         self.db.commit()
         if self.db_path != ":memory:":
@@ -165,12 +176,16 @@ class FaceStore:
 
     # ================================================================ people
     def people(self) -> List[Person]:
-        """Everyone named, most photographed first."""
+        """Everyone named, most photographed first. A person's photos count their named
+        faces and the photos they were added to by hand."""
         rows = self.db.execute(
-            "SELECT p.id, p.name, COUNT(f.id), SUM(f.status = ?) FROM people p "
-            "LEFT JOIN faces f ON f.person = p.id AND f.status IN (?, ?) "
-            "GROUP BY p.id ORDER BY COUNT(f.id) DESC, p.name", (SUGGESTED, *NAMED))
-        return [Person(pid, name, count, int(check or 0)) for pid, name, count, check in rows]
+            "SELECT p.id, p.name, COUNT(f.id), SUM(f.status = ?), "
+            "(SELECT COUNT(*) FROM photo_tags t WHERE t.person = p.id) FROM people p "
+            "LEFT JOIN faces f ON f.person = p.id AND f.status IN (?, ?) GROUP BY p.id",
+            (SUGGESTED, *NAMED)).fetchall()
+        everyone = [Person(pid, name, count + tags, int(check or 0))
+                    for pid, name, count, check, tags in rows]
+        return sorted(everyone, key=lambda p: (-p.faces, p.name))
 
     def person_named(self, name: str) -> Optional[int]:
         row = self.db.execute("SELECT id FROM people WHERE name=?", (name.strip(),)).fetchone()
@@ -205,6 +220,9 @@ class FaceStore:
         self.db.execute("UPDATE faces SET person=? WHERE person=?", (into, person))
         self.db.execute("UPDATE OR IGNORE not_this SET person=? WHERE person=?", (into, person))
         self.db.execute("DELETE FROM not_this WHERE person=?", (person,))
+        self.db.execute("UPDATE OR IGNORE photo_tags SET person=? WHERE person=?", (into, person))
+        self.db.execute("DELETE FROM photo_tags WHERE person=?", (person,))
+        self._drop_doubled_tags()
         self.db.execute("DELETE FROM people WHERE id=?", (person,))
         self.db.commit()
 
@@ -214,6 +232,7 @@ class FaceStore:
         self.db.execute("UPDATE faces SET person=NULL, status=?, pile=? WHERE person=?",
                         (UNNAMED, pile, person))
         self.db.execute("DELETE FROM not_this WHERE person=?", (person,))
+        self.db.execute("DELETE FROM photo_tags WHERE person=?", (person,))
         self.db.execute("DELETE FROM people WHERE id=?", (person,))
         self.db.commit()
 
@@ -232,6 +251,7 @@ class FaceStore:
             [(person, CONFIRMED, fid) for fid in face_ids])
         self.db.executemany("DELETE FROM not_this WHERE face=? AND person=?",
                             [(fid, person) for fid in face_ids])
+        self._drop_doubled_tags()
         self.db.commit()
 
     def confirm(self, face_ids: Sequence[int]) -> None:
@@ -264,6 +284,36 @@ class FaceStore:
         self.db.executemany("UPDATE faces SET status=?, pile=? WHERE id=? AND status=?",
                             [(UNNAMED, pile, fid, IGNORED) for fid in face_ids])
         self.db.commit()
+
+    # ================================================================ by hand
+    def tag_photos(self, paths: Sequence[str], name: str) -> int:
+        """Say `name` (a new or existing person) is in these photos, for when Hearth
+        didn't find their face. Photos where their face is already named are left as
+        they are. Returns the person's id."""
+        person = self.add_person(name)
+        self.db.executemany("INSERT OR IGNORE INTO photo_tags(path, person) VALUES (?,?)",
+                            [(p, person) for p in paths])
+        self._drop_doubled_tags()
+        self.db.commit()
+        return person
+
+    def untag_photo(self, path: str, person: int) -> None:
+        """Take back a person added to a photo by hand."""
+        self.db.execute("DELETE FROM photo_tags WHERE path=? AND person=?", (path, person))
+        self.db.commit()
+
+    def tagged_in(self, path: str) -> List[Tuple[int, str]]:
+        """The people added to a photo by hand, as (id, name), by name."""
+        return list(self.db.execute(
+            "SELECT p.id, p.name FROM photo_tags t JOIN people p ON p.id = t.person "
+            "WHERE t.path=? ORDER BY p.name", (path,)))
+
+    def _drop_doubled_tags(self) -> None:
+        """A hand tag isn't needed where the person's face is named in the same photo."""
+        self.db.execute(
+            f"DELETE FROM photo_tags WHERE EXISTS (SELECT 1 FROM faces f WHERE f.path = "
+            f"photo_tags.path AND f.person = photo_tags.person AND f.status IN ({_marks(NAMED)}))",
+            NAMED)
 
     def _next_pile(self) -> int:
         return (self.db.execute("SELECT MAX(pile) FROM faces").fetchone()[0] or 0) + 1
@@ -338,6 +388,7 @@ class FaceStore:
         for (name,) in rows:
             if name not in names:
                 names.append(name)
+        names += [name for _pid, name in self.tagged_in(path) if name not in names]
         return names
 
     def paths_with(self, person_ids: Set[int], together: bool) -> Set[str]:
@@ -346,7 +397,8 @@ class FaceStore:
             return set()
         rows = self.db.execute(
             f"SELECT path, person FROM faces WHERE person IN ({_marks(person_ids)}) "
-            f"AND status IN ({_marks(NAMED)})", (*person_ids, *NAMED))
+            f"AND status IN ({_marks(NAMED)}) UNION ALL SELECT path, person FROM photo_tags "
+            f"WHERE person IN ({_marks(person_ids)})", (*person_ids, *NAMED, *person_ids))
         return people.photos_with(rows, set(person_ids), together)
 
     # ================================================================ matching

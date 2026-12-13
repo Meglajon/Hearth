@@ -8,25 +8,24 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, Qt, QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame,
-                               QHBoxLayout, QLabel, QLineEdit, QMenu, QProgressBar,
+                               QHBoxLayout, QLabel, QMenu, QProgressBar,
                                QPushButton, QSlider, QSplitter, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
 from ...core.layout import ElidedLabel, flow_bar, keep_together
-from ...core.text import escape_html, human_size
+from ...core.text import human_size
 from . import backups, filters, montage
 from .catalog import Catalog
-from .filters import distance_m
 from .grid import TILE_DEFAULT, TILE_MAX, TILE_MIN, GridView, PhotoDelegate, PhotoModel
 from .meta import PhotoMeta
 from .panels import FilterPanel
 from .previews import PreviewMaker
 from .work_pattern import WorkPattern
-from .viewer import ImageCanvas, Viewer
+from .viewer import Viewer
 from .thumbs import ThumbStore
-from .video import VIDEO_OK, VideoPlayer
 from .view_actions import ActionsMixin
 from .view_books import BooksMixin
+from .view_details import DetailsMixin
 from .view_files import FilesMixin
 from .view_marks import MarksMixin
 from .view_offline import OfflineMixin
@@ -42,7 +41,7 @@ SORTS = ["Oldest first", "Newest first", "File name", "Largest first", "Blurries
 
 
 class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin,
-                   BooksMixin, OfflineMixin, PeopleMixin, QWidget):
+                   BooksMixin, OfflineMixin, PeopleMixin, DetailsMixin, QWidget):
     """The Photos screen. Its parts live in the view_*.py mixins: photo books, browsing
     without the drive, people, the big viewer, file changes and so on."""
 
@@ -152,10 +151,6 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
         self.progress = QProgressBar()
         self.progress.setFixedWidth(150)
         self.progress.setVisible(False)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search file names…")
-        self.search.setClearButtonEnabled(True)
-        self.search.setFixedWidth(190)
         self.sort = QComboBox()
         self.sort.addItems(SORTS)
         self.sort.setCurrentIndex(int(self.settings.get("sort", 0)))
@@ -163,24 +158,28 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
         self.zoom.setRange(TILE_MIN, TILE_MAX)
         self.zoom.setFixedWidth(170)
         self.zoom.setToolTip("Thumbnail size (Ctrl + mouse wheel)")
+        # the folder first, then how the photos are shown, then the panels and People
         row.addWidget(self.open_btn)
         row.addWidget(self.recent_btn)
         row.addWidget(self.subfolders)
         row.addWidget(self.rescan_btn)
         row.addWidget(self.folder_label)
         row.addWidget(self.progress)
+        row.addSpacing(12)
+        row.addWidget(keep_together(QLabel("Sort"), self.sort))
+        row.addWidget(keep_together(QLabel("Size"), self.zoom))
+        row.addSpacing(12)
         self.show_filters = QPushButton("Filters")
         self.show_details = QPushButton("Details")
-        for b, key, tip in ((self.show_filters, "show_filters", "Show or hide the filter panel"),
-                            (self.show_details, "show_details", "Show or hide the details panel")):
+        for b, key, tip in ((self.show_filters, "show_filters", "Show or hide the filters (search, "
+                             "year, people, dates…)"),
+                            (self.show_details, "show_details", "Show or hide the details panel "
+                             "(the photo, its details and who is in it)")):
             b.setCheckable(True)
             b.setChecked(bool(self.settings.get(key, True)))
-            b.setToolTip(tip + " to give the photos more room")
+            b.setToolTip(tip + ", to give the photos more room")
             row.addWidget(b)
         row.addWidget(self._build_people_button())
-        row.addWidget(self.search)
-        row.addWidget(self.sort)
-        row.addWidget(keep_together(QLabel("Size"), self.zoom))
         col.addWidget(bar)
 
         # ---- results banner (duplicates / similar)
@@ -200,6 +199,7 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
         # ---- main area
         split = QSplitter(Qt.Orientation.Horizontal)
         self.filter = FilterPanel(self.pattern)
+        self.search = self.filter.search            # the file-name search is with the filters
         split.addWidget(self.filter)
 
         self.model = PhotoModel(self)
@@ -239,42 +239,7 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
         self.centre.addWidget(self.grid)
         split.addWidget(self.centre)
 
-        info = QWidget()
-        self.info_panel = info
-        info.setMinimumWidth(230)
-        info.setMaximumWidth(380)
-        icol = QVBoxLayout(info)
-        icol.setContentsMargins(8, 8, 8, 8)
-        self.side_canvas = ImageCanvas()
-        self.side_stack = QStackedWidget()
-        self.side_stack.setFixedHeight(290)
-        self.side_stack.addWidget(self.side_canvas)
-        self.side_player = None
-        if VIDEO_OK:
-            self.side_player = VideoPlayer(compact=True)
-            self.side_player.failed.connect(self._side_video_failed)
-            self.side_stack.addWidget(self.side_player)
-        self.info_label = QLabel("Select a photo to see its details.")
-        self.info_label.setWordWrap(True)
-        self.info_label.setTextFormat(Qt.TextFormat.RichText)
-        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.info_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.ext_btn = QPushButton("Open in default app (O)")
-        self.reveal_btn = QPushButton("Show in folder")
-        self.map_btn = QPushButton("Show on map")
-        turn = QHBoxLayout()
-        self.side_left = QPushButton("⟲ Rotate left")
-        self.side_left.setToolTip("Turn the selected photos a quarter turn anticlockwise (L)")
-        self.side_right = QPushButton("Rotate right ⟳")
-        self.side_right.setToolTip("Turn the selected photos a quarter turn clockwise (R)")
-        turn.addWidget(self.side_left)
-        turn.addWidget(self.side_right)
-        icol.addWidget(self.side_stack)
-        icol.addLayout(turn)
-        icol.addWidget(self.info_label, 1)
-        icol.addWidget(self.ext_btn)
-        icol.addWidget(self.reveal_btn)
-        icol.addWidget(self.map_btn)
+        info = self._build_details_panel()
         split.addWidget(info)
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
@@ -630,82 +595,6 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
     def _selection_changed(self, *_args) -> None:
         self._update_counts()
         self._update_info()
-
-    def _update_info(self) -> None:
-        m = self._current()
-        selected = self._selected()
-        has = m is not None
-        self.ext_btn.setEnabled(has)
-        self.reveal_btn.setEnabled(has)
-        photos = any(x.kind == "image" for x in (selected or ([m] if m else [])))
-        for btn in (self.side_left, self.side_right, self.rotate_left_btn, self.rotate_right_btn):
-            btn.setEnabled(photos)
-        self.map_btn.setEnabled(has and m.lat is not None)
-        if not has:
-            self._side_video_timer.stop()
-            if self.side_player is not None and self.side_player.path:
-                self.side_player.release()
-            self.side_stack.setCurrentWidget(self.side_canvas)
-            self.side_canvas.set_image(None, "")
-            self.info_label.setText("Select a photo to see its details.")
-            return
-        if m.kind == "video" and self.side_player is not None and not self.is_offline:
-            if self.side_player.path != m.path:
-                self.side_player.release()
-                self.side_stack.setCurrentWidget(self.side_canvas)
-                self.side_canvas.set_image(self.thumbs.get(m), "Video")
-                self._side_video_timer.start()
-        else:
-            self._side_video_timer.stop()
-            if self.side_player is not None and self.side_player.path:
-                self.side_player.release()
-            self.side_stack.setCurrentWidget(self.side_canvas)
-            self.side_canvas.set_image(self.thumbs.get(m), "Video" if m.kind == "video" else "Loading…")
-        source = {"exif": "camera timestamp", "video": "video timestamp",
-                  "filename": "from the file name", "file": "file date only - less reliable"}
-        lines = [f"<b>{escape_html(m.name)}</b>"]
-        if m.taken:
-            fmt = "%A %d %B %Y, %H:%M:%S" if m.time_known else "%A %d %B %Y (time unknown)"
-            lines.append(m.taken.strftime(fmt))
-            lines.append(f"<span style='color:#9aa0a8'>{source.get(m.date_source, '')}</span>")
-        lines.append(escape_html(m.camera))
-        dims = f"{m.width} × {m.height} · " if m.width else ""
-        lines.append(f"{dims}{human_size(m.size)}")
-        if m.lat is not None:
-            where = f"📍 {m.lat:.5f}, {m.lon:.5f}"
-            if self.pattern.place:
-                d = distance_m(m.lat, m.lon, *self.pattern.place)
-                where += f" &nbsp;({d:,.0f} m from work)" if d < 10000 else f" &nbsp;({d / 1000:,.0f} km from work)"
-            lines.append(where)
-        mark = {1: "<span style='color:#3fb96b'>✓ Keep</span>",
-                -1: "<span style='color:#e5534b'>✕ Reject</span>"}.get(m.flag)
-        if mark:
-            lines.append(mark)
-        if m.path in self.book_sources:
-            lines.append(f"<span style='color:#4c9aff'>{escape_html(self._book_state(m.path))}</span>")
-        who = self.people_line(m.path)
-        if who:
-            lines.append(f"👤 {escape_html(who)}")
-        folder = escape_html(os.path.dirname(m.path)).replace("\\", "\\\u200b").replace("/", "/\u200b")
-        lines.append(f"<span style='color:#9aa0a8'>{folder}</span>")
-        if len(selected) > 1:
-            lines.append(f"<br><b>{len(selected):,} selected</b> · "
-                         f"{human_size(sum(x.size for x in selected))}")
-        self.info_label.setText("<br>".join(lines))
-
-    def _load_side_video(self) -> None:
-        m = self._current()
-        if (m is None or m.kind != "video" or self.side_player is None
-                or self.pages.currentIndex() != 0):
-            return
-        self.side_stack.setCurrentWidget(self.side_player)
-        self.side_player.load(m.path, autoplay=False)
-
-    def _side_video_failed(self, path: str, message: str) -> None:
-        if self.side_player is not None and path == self.side_player.path:
-            self.side_player.release()
-            self.side_stack.setCurrentWidget(self.side_canvas)
-            self.side_canvas.set_image(self.thumbs.peek(path), message)
 
     def _repaint(self, path: str) -> None:
         row = self.model.row_of(path)

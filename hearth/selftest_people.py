@@ -91,5 +91,28 @@ def _find_and_name(photos, folder: str, check: Callable, pump: Callable, wait_fo
           ", ".join(shown))
     photos.grid.setCurrentIndex(photos.model.index(0, 0))
     pump(0.3)
-    check("People: details say who is in the photo", "Eileen" in photos.info_label.text())
+    names_here = [edit.text() for edit in photos.photo_people.face_edits()]
+    check("People: details say who is in the photo", "Eileen" in names_here, ", ".join(names_here))
     shot(window, "10b_photos_people_filter.png")
+    _tag_by_hand(photos, store, check, pump)
+
+
+def _tag_by_hand(photos, store, check: Callable, pump: Callable) -> None:
+    """Add someone Hearth didn't find, from the details panel, and find them in the filter."""
+    current = photos._current()
+    box = photos.photo_people
+    box.add_edit.setText("Grandad")
+    box.add_edit.returnPressed.emit()
+    pump(0.3)
+    grandad = store.person_named("Grandad")
+    tagged = store.paths_with({grandad}, together=False) if grandad is not None else set()
+    check("People: someone added by hand from the details panel",
+          current is not None and tagged == {current.path}, f"{len(tagged)} photos")
+    people = photos.filter.people
+    people.find.setText("gran")
+    shown = [people.names.item(i).text() for i in range(people.names.count())
+             if not people.names.item(i).isHidden()]
+    check("People: typing a name finds them in the filter",
+          any(s.startswith("Grandad") for s in shown),
+          ", ".join(shown))
+    people.find.clear()
