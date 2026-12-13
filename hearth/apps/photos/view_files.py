@@ -236,7 +236,7 @@ class FilesMixin:
             self.thumbs.forget(old)
             self.delegate.drop(old)
             self.catalog.rename(old, new)
-            self.faces_moved(old, new)
+            self.faces_moved([(old, new)])
             if old in self.book_sources:
                 self.book_sources.discard(old)
                 self.book_sources.add(new)

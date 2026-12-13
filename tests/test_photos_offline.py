@@ -1,10 +1,8 @@
 """Browsing a photo library while its drive is unplugged, and collecting photo-book
 photos at full size once it's back."""
 import os
-import time
 
-import pytest
-
+from conftest import wait_for as _wait
 from hearth.apps.photos import offline
 from hearth.apps.photos.catalog import Catalog
 from hearth.apps.photos.meta import PhotoMeta
@@ -86,57 +84,7 @@ def test_catalog_knows_which_folders_it_has_photos_for(tmp_path):
 
 
 # ---------------------------------------------------------------- the Photos screen
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-
-@pytest.fixture(scope="module")
-def app():
-    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
-def _wait(app, until, seconds=20.0):
-    end = time.time() + seconds
-    while time.time() < end:
-        app.processEvents()
-        if until():
-            return True
-        time.sleep(0.01)
-    return False
-
-
-@pytest.fixture
-def photos(app, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
-
-    from hearth.apps.photos.sample import build_library
-    from hearth.apps.photos.view import PhotosWidget
-    from hearth.core.settings import ScopedSettings, Settings
-    from hearth.core.subapp import AppContext
-
-    told = []
-    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: told.append(a[2]))
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: told.append(a[2]))
-    lib = str(tmp_path / "drive" / "Photos")
-    build_library(lib)
-    book = tmp_path / "Photo Books" / "Holiday"
-    book.mkdir(parents=True)
-    settings = ScopedSettings(Settings(tmp_path / "settings.json"), "photos")
-    settings.set("books", [str(book)])
-    settings.set("book", str(book))
-    status = []
-    ctx = AppContext("photos", settings, tmp_path / "data", set_status=status.append)
-    widget = PhotosWidget(ctx)
-    widget.told, widget.status, widget.lib, widget.book_dir = told, status, lib, str(book)
-    widget.open_folder(lib)
-    assert _wait(app, lambda: widget.scan is not None and not widget.scan.isRunning()
-                 and widget.items)
-    app.processEvents()
-    assert _wait(app, lambda: widget.thumbs.pending_count() == 0)     # previews saved
-    yield widget
-    widget.thumbs.shutdown()
-    widget.catalog.close()
+# (the `photos` fixture, a sample library on a pretend drive, is in conftest.py)
 
 
 def _unplug(photos):

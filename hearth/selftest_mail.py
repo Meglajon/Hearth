@@ -14,7 +14,7 @@ from typing import Callable, List
 def mail_checks(mail, window, work: str, check: Callable, pump: Callable, wait_for: Callable,
                 shot: Callable, expected: List[str]) -> None:
     """Run every Mail step in order."""
-    _sorting_checks(mail, window, check, pump, shot)
+    _sorting_checks(mail, window, check, pump, wait_for, shot)
     _dialog_and_drill_checks(mail, check, pump)
     _sync_checks(mail, window, work, check, pump, wait_for, shot, expected)
 
@@ -30,7 +30,7 @@ def _choose(mail, pump: Callable, view_id: str) -> int:
     return -1
 
 
-def _sorting_checks(mail, window, check, pump, shot) -> None:
+def _sorting_checks(mail, window, check, pump, wait_for, shot) -> None:
     """Categories, overviews, search and rules over a mailbox already on disk."""
     from .apps.mail.classify import Msg
 
@@ -86,7 +86,8 @@ def _sorting_checks(mail, window, check, pump, shot) -> None:
     check("mail: selecting an email shows it", mail.current is not None
           and mail.reply_btn.isVisibleTo(mail), str(mail.current.subject if mail.current else None))
     mail.search.setText("ancestry renewal")
-    pump(0.5)
+    # the search waits for typing to pause; on a busy PC that can take a moment
+    wait_for(lambda: mail.proxy.rowCount() == 3, 5)
     check("mail: search", mail.proxy.rowCount() == 3, str(mail.proxy.rowCount()))
     mail.search.setText("")
     pump(0.4)

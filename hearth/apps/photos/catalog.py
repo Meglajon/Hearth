@@ -1,7 +1,12 @@
 """SQLite cache of photo metadata, marks (keep/reject) and photo-book collections.
+No Qt here.
 
 Reading EXIF for thousands of files takes a few seconds; the catalog means that
 only happens once per file.  A file is re-read when its size or modified time changes.
+
+A photo that seems to have gone (not found by a scan) is only marked missing, never
+forgotten: its mark and photo-book place come back if it turns up again, there or
+somewhere else (see moves.py). Only deleting through Hearth forgets a photo.
 """
 from __future__ import annotations
 
@@ -9,7 +14,7 @@ import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from .meta import PhotoMeta
 
@@ -29,6 +34,9 @@ CREATE TABLE IF NOT EXISTS collection_items(
     PRIMARY KEY(collection, src)
 );
 """
+
+# columns added after the first version, with how to add them to an older catalog
+_ADDED_COLUMNS = {"missing": "INTEGER DEFAULT 0"}   # 1 = not found by the last scan
 
 # A photo added to a photo book while its drive was unplugged is kept with this as its
 # destination until it has been copied ("collected").
@@ -67,6 +75,10 @@ class Catalog:
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.db_path)
         self.db.executescript(_SCHEMA)
+        have = {row[1] for row in self.db.execute("PRAGMA table_info(photos)")}
+        for name, kind in _ADDED_COLUMNS.items():
+            if name not in have:
+                self.db.execute(f"ALTER TABLE photos ADD COLUMN {name} {kind}")
         self.db.commit()
 
     def close(self) -> None:
@@ -77,10 +89,31 @@ class Catalog:
             pass
 
     # ---- photos
-    def load_under(self, root: str) -> Dict[str, PhotoMeta]:
+    def load_under(self, root: str, include_missing: bool = False) -> Dict[str, PhotoMeta]:
+        """Every photo whose path starts with `root`; with include_missing, also those the
+        last scan didn't find."""
+        hide = "" if include_missing else " AND missing=0"
         cur = self.db.execute(
-            f"SELECT {_COLS} FROM photos WHERE substr(path, 1, ?) = ?", (len(root), root))
+            f"SELECT {_COLS} FROM photos WHERE substr(path, 1, ?) = ?{hide}", (len(root), root))
         return {r[0]: _row_to_meta(r) for r in cur}
+
+    def missing_under(self, root: str) -> Set[str]:
+        """Photos under `root` that the last scan didn't find."""
+        cur = self.db.execute("SELECT path FROM photos WHERE substr(path, 1, ?) = ? AND missing=1",
+                              (len(root), root))
+        return {r[0] for r in cur}
+
+    def set_missing(self, paths: Iterable[str], is_missing: bool = True) -> None:
+        """Note that photos weren't found (or have been found again). Nothing is forgotten."""
+        self.db.executemany("UPDATE photos SET missing=? WHERE path=?",
+                            [(int(is_missing), p) for p in paths])
+        self.db.commit()
+
+    def stamps(self) -> Dict[str, tuple]:
+        """path -> (size, modified time) for every photo known, wherever it is, for
+        recognising photos that moved."""
+        return {path: (size or 0, mtime or 0.0)
+                for path, size, mtime in self.db.execute("SELECT path, size, mtime FROM photos")}
 
     def get(self, path: str) -> Optional[PhotoMeta]:
         """The saved details of one photo, or None if the catalog doesn't know it."""
@@ -90,7 +123,7 @@ class Catalog:
     def has_photos_under(self, root: str) -> bool:
         """True when the catalog knows at least one photo inside `root`."""
         prefix = root if root.endswith(("/", "\\")) else root + os.sep
-        cur = self.db.execute("SELECT 1 FROM photos WHERE substr(path, 1, ?) = ? LIMIT 1",
+        cur = self.db.execute("SELECT 1 FROM photos WHERE substr(path, 1, ?) = ? AND missing=0 LIMIT 1",
                               (len(prefix), prefix))
         return cur.fetchone() is not None
 
@@ -134,10 +167,39 @@ class Catalog:
         self.db.commit()
 
     def rename(self, old: str, new: str) -> None:
-        self.db.execute("DELETE FROM photos WHERE path=?", (new,))
-        self.db.execute("UPDATE photos SET path=? WHERE path=?", (new, old))
-        self.db.execute("UPDATE OR REPLACE collection_items SET src=? WHERE src=?", (new, old))
+        """A photo was renamed or moved: its details, mark and photo-book places go with it."""
+        self.move_paths([(old, new)])
+
+    def move_paths(self, moves: Iterable[tuple]) -> None:
+        """Photos moved from old to new paths (see moves.py): carry everything over."""
+        for old, new in moves:
+            self.db.execute("DELETE FROM photos WHERE path=?", (new,))
+            self.db.execute("UPDATE photos SET path=?, missing=0 WHERE path=?", (new, old))
+            self.db.execute("UPDATE OR REPLACE collection_items SET src=? WHERE src=?", (new, old))
         self.db.commit()
+
+    def merge_marks_from(self, backup_path: str) -> Tuple[int, int]:
+        """Bring back marks and photo-book places from a saved copy of the catalog, without
+        undoing anything since: a mark is only put back on a photo that has none now.
+        Returns (marks brought back, photo-book places brought back)."""
+        self.db.commit()
+        self.db.execute("ATTACH DATABASE ? AS saved", (str(backup_path),))
+        try:
+            before = self.db.total_changes
+            self.db.execute(
+                "UPDATE photos SET flag=(SELECT s.flag FROM saved.photos s WHERE s.path=photos.path) "
+                "WHERE flag=0 AND path IN (SELECT path FROM saved.photos WHERE flag!=0)")
+            self.db.execute(
+                f"INSERT OR IGNORE INTO photos({_COLS}) SELECT {_COLS} FROM saved.photos WHERE flag!=0")
+            marks = self.db.total_changes - before
+            before = self.db.total_changes
+            self.db.execute("INSERT OR IGNORE INTO collection_items(collection, src, dest) "
+                            "SELECT collection, src, dest FROM saved.collection_items")
+            places = self.db.total_changes - before
+            self.db.commit()
+        finally:
+            self.db.execute("DETACH DATABASE saved")
+        return marks, places
 
     # ---- collections (photo books)
     def collection_add(self, collection: str, pairs: Iterable[tuple]) -> None:
@@ -145,6 +207,12 @@ class Catalog:
             "INSERT OR REPLACE INTO collection_items(collection, src, dest) VALUES (?,?,?)",
             [(collection, s, d) for s, d in pairs])
         self.db.commit()
+
+    def collection_copied(self, collection: str) -> Set[str]:
+        """The photos already copied into a photo book (not those still waiting)."""
+        cur = self.db.execute("SELECT src FROM collection_items WHERE collection=? AND dest!=?",
+                              (collection, WAITING))
+        return {r[0] for r in cur}
 
     def collection_sources(self, collection: str) -> Set[str]:
         cur = self.db.execute("SELECT src FROM collection_items WHERE collection=?", (collection,))

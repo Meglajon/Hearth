@@ -14,7 +14,7 @@ import re
 import struct
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Iterator, Optional, Tuple
+from typing import Iterator, List, Optional, Tuple
 
 from PIL import Image
 
@@ -72,15 +72,19 @@ class PhotoMeta:
 
 # ----------------------------------------------------------------- walking
 
-def iter_media(root: str, recursive: bool = True, include_videos: bool = True
-               ) -> Iterator[Tuple[str, int, float]]:
-    """Yield (path, size, mtime) for every media file under root."""
+def iter_media(root: str, recursive: bool = True, include_videos: bool = True,
+               unreadable: Optional[List[str]] = None) -> Iterator[Tuple[str, int, float]]:
+    """Yield (path, size, mtime) for every media file under root. Folders that can't be
+    read (a USB drive still waking up, say) are added to `unreadable`, so nobody takes
+    their photos for deleted."""
     stack = [root]
     while stack:
         folder = stack.pop()
         try:
             entries = list(os.scandir(folder))
         except OSError:
+            if unreadable is not None:
+                unreadable.append(folder)
             continue
         for e in entries:
             try:
@@ -95,6 +99,8 @@ def iter_media(root: str, recursive: bool = True, include_videos: bool = True
                     st = e.stat()
                     yield e.path, st.st_size, st.st_mtime
             except OSError:
+                if unreadable is not None:
+                    unreadable.append(e.path)
                 continue
 
 

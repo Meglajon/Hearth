@@ -291,24 +291,25 @@ class PeopleMixin:
             log.exception("Reading who is in a photo failed")
             return ""
 
-    def faces_moved(self, old: str, new: str) -> None:
-        """A photo was moved: its faces go with it."""
-        if self.face_store is None:
-            return
-        try:
-            self.face_store.rename_path(old, new)
-        except Exception:
-            log.exception("Moving the faces of %s failed", old)
-        self._people_cache = None
-
     def faces_gone(self, paths: List[str]) -> None:
-        """Photos were deleted: forget their faces."""
+        """Photos were deleted through Hearth: forget their faces."""
         if self.face_store is None:
             return
         try:
             self.face_store.forget_paths(paths)
         except Exception:
             log.exception("Forgetting the faces of deleted photos failed")
+        self._people_cache = None
+
+    def faces_moved(self, moved: List[Tuple[str, str]]) -> None:
+        """Photos moved (renamed in Hearth, a new drive letter, a renamed folder): their
+        people go with them. `moved` is a list of (old path, new path)."""
+        if self.face_store is None:
+            return
+        try:
+            self.face_store.move_paths(moved)
+        except Exception:
+            log.exception("Moving the faces of moved photos failed")
         self._people_cache = None
 
     def shutdown_people(self) -> None:

@@ -155,22 +155,46 @@ grid stays where you are and keeps your selection as new photos arrive.
 
 ### Browsing without the drive plugged in
 
-Once a folder has been opened and its previews saved (the bottom line says *"previews
-saved, so you can look through them even with the drive unplugged"*), you can unplug
-the drive and carry on:
+After a folder has been read, Hearth saves a small preview of every photo on the
+laptop, in the background. A blue bar above the photos counts them off (*"Saving
+previews so you can browse without the drive: 12,300 of 62,074 done"*), and the
+bottom line says *"Previews saved"* when they're all ready. You can carry on working
+meanwhile. If you close Hearth or unplug the drive part way, nothing is lost: it
+carries on from where it stopped next time the drive is plugged in. Then you can
+unplug the drive and carry on:
 
 * Open the folder as usual (Hearth reopens the last one by itself, and **Recent** marks
   it *drive not plugged in*). A blue bar says you're looking at saved previews.
 * Flick through, filter, mark Keep / Reject, and press **C** to add photos to a photo
   book. They get the blue **B** straight away, but nothing is copied yet.
-* Plug the drive back in. Hearth notices within a few seconds, checks for new photos,
-  and the blue bar offers **Collect now**: press it and the photos you picked are copied
-  into their photo books at full size.
+* Plug the drive back in. Hearth notices within a few seconds and the blue bar offers
+  **Collect now**: press it and the photos you picked are copied into their photo books
+  at full size. (Pressing **C** on them again does the same.)
 * Anything that needs the photo itself (rotating, straightening, deleting, moving,
   montages, opening in another program, playing videos) asks you to plug the drive in.
 
 The previews are small (400 pixels across), good for choosing but a little soft in the
 big viewer. They're kept on the laptop, about 1.5 GB for 60,000 photos.
+
+If some photos have no preview yet, the blue bar says how many when the drive is
+unplugged; leave Hearth open with the drive plugged in to finish them.
+
+### Your marks are safe
+
+Keep / Reject marks, photo-book photos (including ones waiting to be collected) and
+the names of people are never thrown away behind your back:
+
+* **A drive that's slow to wake up.** If Hearth can't read a folder for a moment, its
+  photos stay as they were, and the bottom line suggests a **Rescan** in a minute.
+* **A new drive letter, or a renamed or moved folder.** Hearth recognises the photos
+  (same name and size, and gone from where they were) and their marks, photo books and
+  people go with them. The bottom line says how many it recognised.
+* **A photo moved away and put back** gets its mark back.
+* **Only deleting through Hearth** (**Delete rejected…**) forgets a photo.
+* **Daily backups.** Each day you open Photos, Hearth saves a copy of your marks and
+  photo books (the last 14 days are kept) and, once a week, of the people you've named.
+  **Tools ▾ → Bring back marks and photo books from a backup…** puts back anything that
+  went missing, without undoing what you've done since.
 
 ### People: finding and naming who's in your photos
 
@@ -369,6 +393,8 @@ into them, so scrolling a panel never changes a setting by accident.
   downloaded email, your email drafts and the log:
   `%APPDATA%\Hearth` (Windows) or `~/Library/Application Support/Hearth` (Mac).
   Deleting that folder resets Hearth; your photos and email are not in it.
+* Daily backups of your marks, photo books and named people: the `photos\backups`
+  folder inside it.
 * The Gmail app password: Windows Credential Manager (only if you tick "Remember").
 * **Run self-test.bat** re-checks the program against a built-in fake library and
   mailbox, and writes a report and screenshots to `selftest_output`.

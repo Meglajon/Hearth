@@ -40,11 +40,29 @@ def drive_needed_message(doing: str, folder: str) -> str:
             "within a few seconds.")
 
 
-def offline_banner(folder: str, photo_count: int) -> str:
+def offline_banner(folder: str, photo_count: int, without_preview: int = 0) -> str:
     """The words on the bar shown while browsing without the drive."""
-    return (f"Drive {drive_of(folder)} isn't plugged in - showing the saved previews of "
+    text = (f"Drive {drive_of(folder)} isn't plugged in - showing the saved previews of "
             f"{photo_count:,} photos. You can still mark, filter and add photos to a photo "
             "book; they're copied at full size when the drive is back.")
+    if without_preview > 0:
+        noun = "photo has" if without_preview == 1 else "photos have"
+        text += (f" {without_preview:,} {noun} no saved preview yet - leave Hearth open with "
+                 "the drive plugged in to finish them.")
+    return text
+
+
+def previews_banner(made: int, to_make: int) -> str:
+    """The words on the bar while previews are being saved for browsing without the drive."""
+    return (f"Saving previews so you can browse without the drive: {made:,} of {to_make:,} "
+            "done. Carry on working meanwhile; if you close Hearth it picks up from here.")
+
+
+def without_preview(counts: Dict[str, list], folder: str) -> int:
+    """How many photos in `folder` had no saved preview when last checked (0 if unknown).
+    `counts` is folder -> [photos with a preview, photos in all], as saved in settings."""
+    have, total = (counts.get(folder) or [0, 0])[:2]
+    return max(0, int(total) - int(have))
 
 
 def waiting_banner(count: int) -> str:

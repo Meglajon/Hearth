@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import threading
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -138,7 +139,9 @@ def get_thumb(cache_dir: Path, path: str, size: int, mtime: float, fresh: bool =
     im = embedded_preview(path) or load_scaled(path, THUMB_SIZE)
     try:
         cp.parent.mkdir(parents=True, exist_ok=True)
-        tmp = cp.with_suffix(f".{os.getpid()}.tmp")
+        # one temporary name per thread: the grid and the preview saver may make the same
+        # preview at the same moment, and two writers in one file would spoil it
+        tmp = cp.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         im.save(tmp, "JPEG", quality=82)
         os.replace(tmp, cp)
     except OSError:

@@ -122,9 +122,13 @@ class BooksMixin:
             return 0
         if not self.book and not self.new_book():
             return 0
-        todo = [m for m in metas if m.path not in self.book_sources]
+        is_waiting = self.is_offline or not os.path.isdir(self.book)
+        # a photo waiting for its drive counts as done only while the drive is away; once
+        # it's back, pressing C again copies it now rather than saying "already in it"
+        done = self.book_sources if is_waiting else self.catalog.collection_copied(self.book)
+        todo = [m for m in metas if m.path not in done]
         skipped = len(metas) - len(todo)
-        if self.is_offline or not os.path.isdir(self.book):
+        if is_waiting:
             count, msg = self._add_waiting(todo)
         else:
             count, msg = self._copy_now(todo)

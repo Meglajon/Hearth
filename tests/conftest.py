@@ -1,0 +1,61 @@
+"""Shared test helpers: the Qt application and the Photos screen on a sample library."""
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+@pytest.fixture(scope="module")
+def app():
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def wait_for(app, until, seconds: float = 20.0) -> bool:
+    """Let Qt run until `until()` is true; False if it took longer than `seconds`."""
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        if until():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+@pytest.fixture
+def photos(app, tmp_path, monkeypatch):
+    """The Photos screen showing the sample library on a pretend external drive, with
+    previews saved and a photo book called Holiday."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from hearth.apps.photos.sample import build_library
+    from hearth.apps.photos.view import PhotosWidget
+    from hearth.core.settings import ScopedSettings, Settings
+    from hearth.core.subapp import AppContext
+
+    told = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: told.append(a[2]))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: told.append(a[2]))
+    lib = str(tmp_path / "drive" / "Photos")
+    build_library(lib)
+    book = tmp_path / "Photo Books" / "Holiday"
+    book.mkdir(parents=True)
+    settings = ScopedSettings(Settings(tmp_path / "settings.json"), "photos")
+    settings.set("books", [str(book)])
+    settings.set("book", str(book))
+    status = []
+    ctx = AppContext("photos", settings, tmp_path / "data", set_status=status.append)
+    widget = PhotosWidget(ctx)
+    widget.told, widget.status, widget.lib, widget.book_dir = told, status, lib, str(book)
+    widget.open_folder(lib)
+    assert wait_for(app, lambda: widget.scan is not None and not widget.scan.isRunning()
+                    and widget.items)
+    app.processEvents()
+    assert wait_for(app, lambda: widget.thumbs.pending_count() == 0 and not widget.previews_busy())
+    app.processEvents()                             # previews saved
+    yield widget
+    widget.shutdown()

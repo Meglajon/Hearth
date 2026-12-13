@@ -3,36 +3,35 @@ from __future__ import annotations
 
 import logging
 import os
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from datetime import datetime
 from typing import Dict, List, Optional, Set, Tuple
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, Qt, QThread, QTimer, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame,
-                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QProgressBar,
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, Qt, QTimer
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame,
+                               QHBoxLayout, QLabel, QLineEdit, QMenu, QProgressBar,
                                QPushButton, QSlider, QSplitter, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
 from ...core.layout import ElidedLabel, flow_bar, keep_together
-from ...core.paths import pictures_dir
 from ...core.text import escape_html, human_size
-from . import filters, montage, offline
+from . import backups, filters, montage
 from .catalog import Catalog
 from .filters import distance_m
 from .grid import TILE_DEFAULT, TILE_MAX, TILE_MIN, GridView, PhotoDelegate, PhotoModel
-from .meta import PhotoMeta, iter_media, read_meta
+from .meta import PhotoMeta
 from .panels import FilterPanel
+from .previews import PreviewMaker
 from .work_pattern import WorkPattern
 from .viewer import ImageCanvas, Viewer
 from .thumbs import ThumbStore
 from .video import VIDEO_OK, VideoPlayer
-from .view_actions import ActionsMixin, add_menu_item
+from .view_actions import ActionsMixin
 from .view_books import BooksMixin
 from .view_files import FilesMixin
 from .view_marks import MarksMixin
 from .view_offline import OfflineMixin
 from .view_people import PeopleMixin
+from .view_scan import ScanMixin, ScanThread
 from .view_tools import ToolsMixin
 from .view_viewer import ViewerMixin
 
@@ -42,63 +41,7 @@ SORTS = ["Oldest first", "Newest first", "File name", "Largest first", "Blurries
 
 
 
-class ScanThread(QThread):
-    """Lists the folder, then reads metadata for files the catalog doesn't know yet."""
-
-    # every signal carries the scan's token, so results from a superseded scan are ignored
-    listed = Signal(int, object)          # {path: (size, mtime)}
-    batch = Signal(int, object)           # [PhotoMeta]
-    progress = Signal(int, int, int)
-    done = Signal(int)
-
-    def __init__(self, token: int, root: str, known: Dict[str, Tuple[int, float]],
-                 recursive: bool, signatures: Optional[Dict[tuple, PhotoMeta]] = None, parent=None):
-        super().__init__(parent)
-        self.token = token
-        self.signatures = signatures or {}
-        self.reused = 0
-        self.root, self.known, self.recursive = root, known, recursive
-        self._stop = False
-
-    def stop(self) -> None:
-        self._stop = True
-
-    def _details(self, f: Tuple[str, int, float]) -> PhotoMeta:
-        path, size, mtime = f
-        known = self.signatures.get((os.path.basename(path).lower(), size))
-        if known is not None:           # same photo already read elsewhere: no need to open it
-            self.reused += 1
-            return replace(known, path=path, size=size, mtime=mtime, flag=0)
-        return read_meta(path, size, mtime)
-
-    def run(self) -> None:
-        try:
-            files: Dict[str, Tuple[int, float]] = {}
-            for path, size, mtime in iter_media(self.root, self.recursive):
-                if self._stop:
-                    return
-                files[path] = (size, mtime)
-            self.listed.emit(self.token, files)
-            todo = [(p, s, t) for p, (s, t) in files.items() if self.known.get(p) != (s, t)]
-            total = len(todo)
-            self.progress.emit(self.token, 0, total)
-            workers = max(2, min(8, os.cpu_count() or 4))
-            step = 64
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                for i in range(0, total, step):
-                    if self._stop:
-                        return
-                    metas = list(pool.map(self._details, todo[i:i + step]))
-                    self.batch.emit(self.token, metas)
-                    self.progress.emit(self.token, min(i + step, total), total)
-        except Exception:
-            log.exception("Scan failed for %s", self.root)
-        finally:
-            if not self._stop:
-                self.done.emit(self.token)
-
-
-class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin,
+class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin,
                    BooksMixin, OfflineMixin, PeopleMixin, QWidget):
     """The Photos screen. Its parts live in the view_*.py mixins: photo books, browsing
     without the drive, people, the big viewer, file changes and so on."""
@@ -108,6 +51,7 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
         self.ctx = ctx
         self.settings = ctx.settings
         self.catalog = Catalog(ctx.data_dir / "catalog.sqlite")
+        backups.start_backups(ctx.data_dir)         # a daily safety copy of marks and books
         self.thumbs = ThumbStore(ctx.data_dir / "thumbs", self)
         self.pattern = WorkPattern(self.settings)
 
@@ -125,7 +69,11 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
         self._scan_total = 0
         self._scan_token = 0
         self._cached: Dict[str, PhotoMeta] = {}
-        self._was_preparing = False
+        self._scan_prefix = ""
+        self._unreadable: List[str] = []         # folders the last scan couldn't read
+        self.preview_maker: Optional[PreviewMaker] = None
+        self._preview_token = 0
+        self._preview_progress: Optional[Tuple[int, int]] = None   # (made, to make)
         self.last_delete_report = ([], [], "")
         self._init_people()
 
@@ -401,6 +349,9 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
         self.act_captions.setCheckable(True)
         self.act_captions.setChecked(self.delegate.show_captions)
         self.act_clear_cache = tools.addAction("Clear the thumbnail cache")
+        self.act_bring_back = tools.addAction("Bring back marks and photo books from a backup…")
+        self.act_bring_back.setToolTip("Hearth keeps a copy of your marks and photo books from "
+                                       "each of the last 14 days")
         tools.addSeparator()
         self.act_help = tools.addAction("Keyboard shortcuts…")
         self.tools_btn.setMenu(tools)
@@ -483,6 +434,7 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
         self.act_date_names.toggled.connect(lambda on: self.settings.set("book_date_names", bool(on)))
         self.act_captions.toggled.connect(self._captions_toggled)
         self.act_clear_cache.triggered.connect(lambda *_: self.clear_thumb_cache())
+        self.act_bring_back.triggered.connect(lambda *_: self.bring_back_marks())
         self.act_help.triggered.connect(lambda *_: self.show_shortcuts())
 
         self.banner_close.clicked.connect(lambda *_: self.close_results())
@@ -495,151 +447,6 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
         self.viewer.closed.connect(self.close_viewer)
         self.viewer.step.connect(self.viewer_step)
         self.viewer.action.connect(self.viewer_action)
-
-    # ================================================================ folders
-    def _rebuild_recent(self) -> None:
-        self.recent_menu.clear()
-        recent = offline.recent_folders(self.settings.get("recent", []),
-                                        self.catalog.has_photos_under)
-        if not recent:
-            a = self.recent_menu.addAction("(nothing yet)")
-            a.setEnabled(False)
-        for p, is_reachable in recent:
-            label = p if is_reachable else f"{p}   (drive not plugged in - saved previews)"
-            add_menu_item(self.recent_menu, label, lambda *_, p=p: self.open_folder(p))
-
-    def choose_folder(self) -> None:
-        start = self.root or str(pictures_dir())
-        folder = QFileDialog.getExistingDirectory(self, "Choose a photo folder", start)
-        if folder:
-            self.open_folder(folder)
-
-    def _subfolders_toggled(self, on: bool) -> None:
-        self.settings.set("recursive", bool(on))
-        if self.root:
-            self.rescan()
-
-    def rescan(self) -> None:
-        if self.root:
-            self.open_folder(self.root)
-
-    def open_folder(self, folder: str) -> None:
-        folder = os.path.normpath(folder)
-        is_reachable = os.path.isdir(folder)
-        if not is_reachable and not self.catalog.has_photos_under(folder):
-            QMessageBox.warning(self, "Photos", f"That folder can't be found:\n{folder}")
-            return
-        self._stop_scan()
-        self.close_results(refresh=False)
-        self.root = folder
-        self.items = {}
-        self.folder_label.setText(folder)
-        self.settings.set("last_root", folder)
-        recent = [folder] + [p for p in self.settings.get("recent", []) if p != folder]
-        self.settings.set("recent", recent[:8])
-        self._rebuild_recent()
-        self.centre.setCurrentWidget(self.grid)
-        if not is_reachable:
-            self._open_offline(folder)
-            return
-        if self.is_offline:
-            self._set_offline(False)
-
-        prefix = folder if folder.endswith(os.sep) else folder + os.sep
-        cached = self.catalog.load_under(prefix)
-        self._cached = cached
-        known = {p: (m.size, m.mtime) for p, m in cached.items()}
-        self.progress.setRange(0, 0)
-        self.progress.setVisible(True)
-        self.ctx.set_status(f"Scanning {folder}…")
-        self._scan_token += 1
-        self.scan = ScanThread(self._scan_token, folder, known, self.subfolders.isChecked(),
-                               self.catalog.by_signature(), self)
-        self.scan.listed.connect(self._scan_listed)
-        self.scan.batch.connect(self._scan_batch)
-        self.scan.progress.connect(self._scan_progress)
-        self.scan.done.connect(self._scan_finished)
-        self.scan.start()
-
-    def _stop_scan(self) -> None:
-        self.stop_face_scan()                   # it reads the same drive; resumes after
-        if self.scan is not None:
-            self.scan.stop()
-            self.scan.wait(8000)
-            self.scan = None
-
-    def _scan_listed(self, token: int, files: Dict[str, Tuple[int, float]]) -> None:
-        if token != self._scan_token:
-            return
-        cached = self._cached
-        if not offline.is_reachable(self.root):
-            self._drive_gone()  # unplugged while listing: an empty list doesn't mean deleted
-            return
-        gone = [p for p in cached if p not in files]
-        if gone and self.subfolders.isChecked():
-            self.catalog.remove(gone)           # deleted outside Hearth
-            self.faces_gone(gone)
-        self.items = {p: m for p, m in cached.items()
-                      if p in files and (m.size, m.mtime) == files[p]}
-        self._library_changed(keep_view=True)
-
-    def _scan_batch(self, token: int, metas: List[PhotoMeta]) -> None:
-        if token != self._scan_token:
-            return
-        for m in metas:
-            old = self._cached.get(m.path)
-            if old is not None:
-                m.flag = old.flag               # file was edited: keep the user's mark
-            self.items[m.path] = m
-        self.catalog.upsert_many(metas)
-        if not self._bg_timer.isActive():
-            self._bg_timer.start()                  # at most about once a second
-
-    def _scan_progress(self, token: int, done: int, total: int) -> None:
-        if token != self._scan_token:
-            return
-        self._scan_total = total
-        if total:
-            self.progress.setRange(0, total)
-            self.progress.setValue(done)
-            self.ctx.set_status(f"Reading photo details… {done:,} of {total:,}")
-
-    def _scan_finished(self, token: int) -> None:
-        if token != self._scan_token:
-            return
-        self.progress.setVisible(False)
-        self._bg_timer.stop()
-        self._library_changed(keep_view=True)
-        n = len(self.items)
-        reused = self.scan.reused if self.scan is not None else 0
-        extra = f" ({reused:,} recognised from photos already scanned elsewhere)" if reused else ""
-        self.ctx.set_status(f"{n:,} photos and videos in {self.root}{extra}")
-        for m in self.items.values():           # warm the cache in the background
-            if self.thumbs.peek(m.path) is None:
-                self.thumbs.request(m, urgent=False)
-        self._update_drive_bar()                # photos waiting to be collected?
-        self.resume_face_scan()
-
-    def _library_changed(self, keep_view: bool = False) -> None:
-        cams: Dict[str, int] = {}
-        for m in self.items.values():
-            cams[m.camera] = cams.get(m.camera, 0) + 1
-        self.filter.set_cameras(cams)
-        self._update_dates()
-        self._refresh(keep_view=keep_view)
-
-    def _update_dates(self) -> None:
-        """Fill the Year list and the date boxes' range from the photos read so far."""
-        years: Dict[int, int] = {}
-        first = last = None
-        for m in self.items.values():
-            if m.taken:                             # every dated photo, so "all" really is all
-                d = m.taken.date()
-                years[d.year] = years.get(d.year, 0) + 1
-                first = d if first is None or d < first else first
-                last = d if last is None or d > last else last
-        self.filter.set_years(years)
-        self.filter.set_date_span(first, last)
 
     # ================================================================ filtering
     def _schedule_refresh(self, *_args) -> None:
@@ -919,16 +726,6 @@ class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin
         if self._analysis_dirty:
             self._analysis_dirty = False
             self.catalog.commit()
-        pending = self.thumbs.pending_count()
-        if pending > 20 and self.scan is not None and not self.scan.isRunning():
-            self.ctx.set_status(f"Saving previews in the background… {pending:,} to go (you "
-                                "can carry on working; when it's done you can browse without "
-                                "the drive)")
-            self._was_preparing = True
-        elif pending == 0 and self._was_preparing:
-            self._was_preparing = False
-            self.ctx.set_status(f"{len(self.items):,} photos and videos · previews saved, so "
-                                "you can look through them even with the drive unplugged")
 
     # ================================================================ zoom
     def set_zoom(self, tile: int) -> None:

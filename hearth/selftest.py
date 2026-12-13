@@ -192,7 +192,7 @@ def _run(work: str, out: str) -> int:
     ok = wait_for(lambda: len(photos.items) == total_files
                   and photos.scan is not None and photos.scan.isFinished(), 60)
     check("folder scanned", ok, f"{len(photos.items)} of {total_files} files")
-    ok = wait_for(lambda: photos.thumbs.pending_count() == 0, 90)
+    ok = wait_for(lambda: photos.thumbs.pending_count() == 0 and not photos.previews_busy(), 90)
     images = [m for m in photos.items.values() if m.kind == "image"]
     from .apps.photos import imaging as _imaging
     # made in the background and saved on disk (only what's on screen is kept in memory)
@@ -549,7 +549,8 @@ def _run(work: str, out: str) -> int:
     pump(0.3)
 
     # ------------------------------------------------------------ browsing with the drive unplugged
-    _offline_checks(photos, lib, check, pump, wait_for, shot, window)
+    from .selftest_offline import offline_checks
+    offline_checks(photos, lib, check, pump, wait_for, shot, window)
 
     # ------------------------------------------------------------ people
     people_checks(photos, work, check, pump, wait_for, shot, window)
@@ -577,7 +578,7 @@ def _bench(folder: str, lines: list) -> None:
     from PySide6.QtWidgets import QApplication
 
     from .app import MainWindow, create_app, setup_logging
-    from .apps.photos import filters
+    from .apps.photos import filters, imaging
     from .core.paths import data_dir
     from .core.settings import Settings
 
@@ -622,8 +623,9 @@ def _bench(folder: str, lines: list) -> None:
     t1 = time.time()
     wait_for(lambda: sum(1 for m in images[:400] if photos.thumbs.peek(m.path) is not None) >= min(40, len(images)), 120)
     lines.append(f"first 40 thumbnails after {time.time() - t1:.2f}s")
-    done = wait_for(lambda: photos.thumbs.pending_count() == 0, 1200)
-    have = sum(1 for m in images if photos.thumbs.peek(m.path) is not None)
+    done = wait_for(lambda: photos.thumbs.pending_count() == 0 and not photos.previews_busy(), 1200)
+    have = sum(1 for m in images if photos.thumbs.peek(m.path) is not None
+               or imaging.find_cached(photos.thumbs.cache_dir, m.path, m.size, m.mtime) is not None)
     failed = [m.name for m in images if photos.thumbs.failed(m.path)]
     lines.append(f"all thumbnails: {'ok' if done else 'TIMEOUT'} {have} of {len(images)} in "
                  f"{time.time() - t1:.1f}s; {len(failed)} unreadable {failed[:5]}")
@@ -873,50 +875,6 @@ def _montage_checks(photos, labels, work, check, pump, wait_for, shot) -> None:
     dlg.mode.setCurrentIndex(dlg.mode.findData("calendar"))
     dlg.reject()
     pump(0.3)
-
-
-def _offline_checks(photos, lib, check, pump, wait_for, shot, window) -> None:
-    """Unplug the 'drive' (rename the library), browse and pick photos for the photo book
-    from the saved previews, then plug it back in and collect them at full size."""
-    wait_for(lambda: photos.thumbs.pending_count() == 0, 60)
-    photos.release_videos()
-    count = len(photos.items)
-    unplugged = lib + " (unplugged)"
-    try:
-        os.rename(lib, unplugged)
-    except OSError as e:
-        check("unplug the photo drive", False, str(e))
-        return
-    try:
-        photos._check_drive()
-        pump(0.3)
-        check("drive unplugged: photos still listed", photos.is_offline and len(photos.items) == count
-              and photos.drive_bar.isVisible(), f"{len(photos.items)} of {count}")
-        photos.grid.setCurrentIndex(photos.model.index(0, 0))
-        photos.open_viewer()
-        ok = wait_for(lambda: photos.viewer.canvas.image() is not None, 10)
-        check("drive unplugged: viewer shows the saved preview", ok)
-        shot(window, "5d_photos_offline_viewer.png")
-        photos.close_viewer()
-        before = len(os.listdir(photos.book))
-        picks = [m for m in photos.model.items if m.path not in photos.book_sources
-                 and m.kind == "image"][:2]
-        added = photos.copy_to_book(picks)
-        check("drive unplugged: photos wait for the photo book",
-              added == 2 and len(os.listdir(photos.book)) == before and photos.waiting_count() == 2,
-              f"added {added}, waiting {photos.waiting_count()}")
-        shot(window, "2b_photos_offline.png")
-    finally:
-        os.rename(unplugged, lib)
-    photos._check_drive()
-    wait_for(lambda: not photos.is_offline and photos.scan is not None and photos.scan.isFinished(), 60)
-    pump(0.5)
-    check("drive back: Collect is offered", photos.collect_btn.isVisible(),
-          photos.drive_bar_label.text())
-    collected = photos.collect_waiting()
-    check("drive back: waiting photos collected at full size",
-          collected == 2 and len(os.listdir(photos.book)) == before + 2 and photos.waiting_count() == 0,
-          f"collected {collected}")
 
 
 def _edit_checks(photos, tagged, work, check, pump, wait_for, shot, window) -> None:

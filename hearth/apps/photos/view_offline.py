@@ -1,6 +1,7 @@
-"""Browsing without the drive for the Photos screen: opening a library from its saved
-details and previews when its drive is unplugged, noticing when the drive comes back, and
-the bar that offers to collect photos waiting for photo books.
+"""Browsing without the drive for the Photos screen: saving a preview of every photo,
+opening a library from its saved details and previews when its drive is unplugged,
+noticing when the drive comes back, and the bar that says how the previews are coming
+along and offers to collect photos waiting for photo books.
 
 A mixin for PhotosWidget (view.py), which owns the widgets used here.
 """
@@ -8,17 +9,19 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Dict
+from typing import Dict, List
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QWidget
 
 from . import offline
 from .meta import PhotoMeta
+from .previews import Analysis, PreviewMaker, preview_jobs
 
 log = logging.getLogger("hearth.photos")
 
 DRIVE_CHECK_MS = 3000   # how often to look for the drive; checking a folder costs nothing
+PREVIEW_COUNTS_KEY = "preview_counts"   # setting: folder -> [photos with a saved preview, all]
 
 
 class OfflineMixin:
@@ -48,6 +51,72 @@ class OfflineMixin:
         self._drive_timer.timeout.connect(self._check_drive)
         self._drive_timer.start()
         return bar
+
+    # ================================================================ saving previews
+    def start_previews(self) -> None:
+        """Make sure every photo shown has a saved preview, in the background."""
+        self.stop_previews()
+        self._preview_token += 1
+        jobs = preview_jobs(list(self.items.values()))
+        for m in self.items.values():           # videos still go through the grid's queue
+            if m.kind == "video" and self.thumbs.peek(m.path) is None:
+                self.thumbs.request(m, urgent=False)
+        if not jobs:
+            return
+        maker = PreviewMaker(self._preview_token, self.thumbs.cache_dir, jobs, self.root, self)
+        maker.counted.connect(self._previews_counted)
+        maker.progress.connect(self._previews_progress)
+        maker.analysed.connect(self._previews_analysed)
+        maker.finished.connect(self._previews_finished)
+        self.preview_maker = maker
+        maker.start()
+
+    def stop_previews(self) -> None:
+        maker = self.preview_maker
+        if maker is not None:
+            maker.stop()
+            maker.wait(8000)
+            self.preview_maker = None
+            self._preview_progress = None
+
+    def previews_busy(self) -> bool:
+        """True while previews are still being saved."""
+        return self.preview_maker is not None and self.preview_maker.isRunning()
+
+    def _save_preview_counts(self, have: int, total: int) -> None:
+        counts = dict(self.settings.get(PREVIEW_COUNTS_KEY, {}) or {})
+        counts[self.root] = [have, total]
+        self.settings.set(PREVIEW_COUNTS_KEY, counts)
+
+    def _previews_counted(self, token: int, have: int, total: int) -> None:
+        if token == self._preview_token:
+            self._save_preview_counts(have, total)
+            if have < total:
+                self._preview_progress = (0, total - have)
+                self._update_drive_bar()
+
+    def _previews_progress(self, token: int, made: int, to_make: int) -> None:
+        if token == self._preview_token:
+            self._preview_progress = (made, to_make)
+            self._update_drive_bar()
+
+    def _previews_analysed(self, token: int, found: List[Analysis]) -> None:
+        if token == self._preview_token:
+            for path, sharp, dhash in found:
+                self._analysed(path, sharp, dhash)
+
+    def _previews_finished(self, token: int, have: int, total: int) -> None:
+        if token != self._preview_token:
+            return
+        self._save_preview_counts(have, total)
+        was_working = self._preview_progress is not None
+        self._preview_progress = None
+        self._update_drive_bar()
+        if was_working:
+            missing = total - have
+            self.ctx.set_status(
+                "Previews saved: you can look through these photos with the drive unplugged."
+                if not missing else f"Previews saved, except {missing:,} photos that couldn't be read.")
 
     # ================================================================ going offline
     def _open_offline(self, folder: str) -> None:
@@ -88,7 +157,7 @@ class OfflineMixin:
     def _drive_gone(self) -> None:
         """The drive was unplugged while its photos were open: carry on from what's saved."""
         self._scan_token += 1                   # anything the scan still sends is now stale
-        self._stop_scan()
+        self._stop_scan()                       # (the preview saver too)
         self._open_offline(self.root)
         self.ctx.set_status(f"Drive {offline.drive_of(self.root)} was unplugged - showing saved "
                             "previews. Plug it back in to carry on with the full photos.")
@@ -110,14 +179,18 @@ class OfflineMixin:
         """Show the bar while the drive is unplugged, or while photos wait to be collected."""
         try:
             if self.is_offline:
-                self.drive_bar_label.setText(offline.offline_banner(self.root, len(self.items)))
+                gap = offline.without_preview(self.settings.get(PREVIEW_COUNTS_KEY, {}) or {}, self.root)
+                self.drive_bar_label.setText(offline.offline_banner(self.root, len(self.items), gap))
                 self.collect_btn.setVisible(False)
                 self.drive_bar.setVisible(True)
                 return
             ready, _still = offline.ready_to_collect(self.catalog.collection_waiting())
             count = sum(len(v) for v in ready.values())
-            self.drive_bar_label.setText(offline.waiting_banner(count))
+            parts = [offline.waiting_banner(count)] if count else []
+            if self._preview_progress is not None:
+                parts.append(offline.previews_banner(*self._preview_progress))
+            self.drive_bar_label.setText("\n".join(parts))
             self.collect_btn.setVisible(count > 0)
-            self.drive_bar.setVisible(count > 0)
+            self.drive_bar.setVisible(bool(parts))
         except Exception:
             log.exception("Updating the drive bar failed")

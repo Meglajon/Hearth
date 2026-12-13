@@ -145,9 +145,14 @@ class FaceStore:
 
     def rename_path(self, old: str, new: str) -> None:
         """A photo moved through Hearth: its faces and names move with it."""
-        self.db.execute("UPDATE faces SET path=? WHERE path=?", (new, old))
-        self.db.execute("DELETE FROM face_photos WHERE path=?", (new,))
-        self.db.execute("UPDATE face_photos SET path=? WHERE path=?", (new, old))
+        self.move_paths([(old, new)])
+
+    def move_paths(self, moves: Iterable[Tuple[str, str]]) -> None:
+        """Photos moved from old to new paths: their faces and names move with them."""
+        for old, new in moves:
+            self.db.execute("UPDATE faces SET path=? WHERE path=?", (new, old))
+            self.db.execute("DELETE FROM face_photos WHERE path=?", (new,))
+            self.db.execute("UPDATE face_photos SET path=? WHERE path=?", (new, old))
         self.db.commit()
 
     def forget_everything(self) -> None:
