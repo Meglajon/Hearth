@@ -9,6 +9,7 @@ from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate
 
 from .meta import PhotoMeta
+from .qt_values import key_code
 from .thumbs import ThumbStore
 
 TILE_MIN, TILE_MAX, TILE_DEFAULT = 70, 400, 170
@@ -238,21 +239,14 @@ class PhotoDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
 
 
-def _code(key) -> int:
-    try:
-        return key
-    except TypeError:
-        return int(key.value)
-
-
 _KEY_ACTIONS = {
-    _code(Qt.Key.Key_X): "reject", _code(Qt.Key.Key_Delete): "reject",
-    _code(Qt.Key.Key_K): "keep", _code(Qt.Key.Key_P): "keep",
-    _code(Qt.Key.Key_U): "clear", _code(Qt.Key.Key_C): "book", _code(Qt.Key.Key_O): "external",
-    _code(Qt.Key.Key_R): "rotate_cw", _code(Qt.Key.Key_L): "rotate_ccw",
-    _code(Qt.Key.Key_S): "straighten",
-    _code(Qt.Key.Key_Space): "open", _code(Qt.Key.Key_Return): "open",
-    _code(Qt.Key.Key_Enter): "open",
+    key_code(Qt.Key.Key_X): "reject", key_code(Qt.Key.Key_Delete): "reject",
+    key_code(Qt.Key.Key_K): "keep", key_code(Qt.Key.Key_P): "keep",
+    key_code(Qt.Key.Key_U): "clear", key_code(Qt.Key.Key_C): "book", key_code(Qt.Key.Key_O): "external",
+    key_code(Qt.Key.Key_R): "rotate_cw", key_code(Qt.Key.Key_L): "rotate_ccw",
+    key_code(Qt.Key.Key_S): "straighten",
+    key_code(Qt.Key.Key_Space): "open", key_code(Qt.Key.Key_Return): "open",
+    key_code(Qt.Key.Key_Enter): "open",
 }
 
 
@@ -283,7 +277,7 @@ class GridView(QListView):
         self.doubleClicked.connect(lambda _idx: self.key_action.emit("open"))
 
     def keyPressEvent(self, event) -> None:
-        key = _code(event.key())
+        key = key_code(event.key())
         mods = event.modifiers()
         plain = not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
                              | Qt.KeyboardModifier.MetaModifier))
@@ -292,11 +286,11 @@ class GridView(QListView):
             event.accept()
             return
         if mods & Qt.KeyboardModifier.ControlModifier:
-            if key in (_code(Qt.Key.Key_Plus), _code(Qt.Key.Key_Equal)):
+            if key in (key_code(Qt.Key.Key_Plus), key_code(Qt.Key.Key_Equal)):
                 self.zoom_step.emit(1)
                 event.accept()
                 return
-            if key == _code(Qt.Key.Key_Minus):
+            if key == key_code(Qt.Key.Key_Minus):
                 self.zoom_step.emit(-1)
                 event.accept()
                 return

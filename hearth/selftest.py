@@ -87,6 +87,7 @@ def _run(work: str, out: str) -> int:
     from .apps.photos.sample import build_library, make_photo
     from .core.paths import data_dir
     from .core.settings import Settings
+    from .selftest_people import people_checks
 
     setup_logging()
     app = create_app(sys.argv[:1])
@@ -480,7 +481,7 @@ def _run(work: str, out: str) -> int:
 
     from PySide6.QtCore import QDate
 
-    from .apps.photos.panels import WorkPatternDialog
+    from .apps.photos.work_pattern import WorkPatternDialog
     dlg = WorkPatternDialog(photos.pattern, photos)
     dlg.off_from.setDate(QDate(2026, 8, 3))
     dlg.off_to.setDate(QDate(2026, 8, 14))
@@ -549,6 +550,9 @@ def _run(work: str, out: str) -> int:
 
     # ------------------------------------------------------------ browsing with the drive unplugged
     _offline_checks(photos, lib, check, pump, wait_for, shot, window)
+
+    # ------------------------------------------------------------ people
+    people_checks(photos, work, check, pump, wait_for, shot, window)
 
     # ------------------------------------------------------------ mail
     window.open_app("mail")

@@ -136,6 +136,7 @@ class FilterSpec:
     shape: str = "any"                                   # any | landscape | portrait | square
     min_pixels: int = 0                                  # e.g. 2_000_000 for "at least 2 MP"
     only_paths: Optional[Set[str]] = None                # e.g. duplicate groups / a collection
+    people_paths: Optional[Set[str]] = None              # photos with the chosen people in
     invert: bool = False
 
     def is_empty(self) -> bool:
@@ -151,6 +152,8 @@ def time_in_range(t: time, start: time, end: time) -> bool:
 
 def _core_match(m: PhotoMeta, s: FilterSpec) -> bool:
     if s.only_paths is not None and m.path not in s.only_paths:
+        return False
+    if s.people_paths is not None and m.path not in s.people_paths:
         return False
     if s.kinds is not None and m.kind not in s.kinds:
         return False

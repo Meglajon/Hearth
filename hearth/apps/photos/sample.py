@@ -51,6 +51,9 @@ def make_photo(path: str, taken: Optional[datetime], seed: int = 0, make: str = 
     im.save(path, "JPEG", quality=85, exif=exif)
 
 
+UNDATED_FILE_TIME = datetime(2026, 3, 11, 12, 0).timestamp()  # a Wednesday
+
+
 def build_library(root: str) -> Dict[str, str]:
     """Create a library with known contents. Returns {label: path}."""
     os.makedirs(root, exist_ok=True)
@@ -61,6 +64,10 @@ def build_library(root: str) -> Dict[str, str]:
     def add(label, name, taken, folder=root, **kw):
         p = os.path.join(folder, name)
         make_photo(p, taken, seed=len(out) + 1, **kw)
+        if taken is None:
+            # an undated photo falls back to its file time; pin it to a weekday so the
+            # weekday filters give the same answer whatever day the tests run on
+            os.utime(p, (UNDATED_FILE_TIME, UNDATED_FILE_TIME))
         out[label] = p
 
     # --- work time (Mon-Fri 08:00-17:00), 2026

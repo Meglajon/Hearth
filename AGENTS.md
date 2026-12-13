@@ -46,13 +46,13 @@ Where a new piece of code belongs:
   one for "Qt key to int". Give shared helpers plain, specific names (`human_size`, not
   `fmt`), and no leading underscore once they are shared.
 * Known duplicates to fold together when you next touch them (delete each line once
-  done): `_esc` in `apps/mail/view.py` and `apps/photos/view.py`; `key_code` in
-  `apps/photos/panels.py` and `_code` in `apps/photos/grid.py`.
+  done): `_esc` in `apps/mail/view.py` and `apps/photos/view.py`.
 
 ## 3. Keep logic and screens apart
 
 * Logic modules (`meta`, `filters`, `edit`, `ops`, `dupes`, `montage`, `imaging`,
-  `classify`, `rules`, `store`, ...) **must not import PySide6**. They take plain
+  `offline`, `faces`, `people`, `face_store`, `classify`, `rules`, `store`, ...) **must
+  not import PySide6**. They take plain
   values and return plain values, so they can be tested quickly without a window.
 * Screens own widgets, signals and layout only. If a screen method holds a rule
   ("photos taken on bank holidays don't count"), move the rule into a logic module.

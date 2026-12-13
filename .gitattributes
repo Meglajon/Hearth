@@ -3,3 +3,6 @@
 # "Download ZIP" may not convert them.
 *.bat -text
 *.sh  text eol=lf
+
+# the face-finding models are binary files
+*.onnx binary

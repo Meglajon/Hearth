@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
 from ...core.layout import ElidedLabel, flow_bar
 from .meta import PhotoMeta
-from .panels import key_code
+from .qt_values import key_code
 from .video import VIDEO_OK, VideoPlayer
 
 

@@ -7,7 +7,7 @@ self-contained "sub-app" you can add to over time. It ships with two:
 
 | Tool | What it does |
 |---|---|
-| **Photos** | Very fast photo and video browser with a timestamp "power filter" for clearing out work photos, plus video playback, duplicate finding and photo-book folders. |
+| **Photos** | Very fast photo and video browser with a timestamp "power filter" for clearing out work photos, plus finding and naming the people in your photos, video playback, duplicate finding and photo-book folders. |
 | **Mail** | Read-only Gmail organiser: categories, latest insurance documents, subscriptions and regular bills. |
 
 Everything runs on this computer. Nothing is uploaded anywhere.
@@ -15,7 +15,7 @@ Everything runs on this computer. Nothing is uploaded anywhere.
 ## Setting up (once)
 
 **Windows:** double-click **Install Hearth.bat**. It creates a private Python
-environment in this folder, downloads the libraries (about 120 MB), runs a
+environment in this folder, downloads the libraries (about 180 MB), runs a
 self-test, and puts a **Hearth** shortcut on the Desktop.
 
 **Mac / Linux:** `sh install_mac_linux.sh`, then `.venv/bin/python -m hearth`.
@@ -172,6 +172,53 @@ the drive and carry on:
 The previews are small (400 pixels across), good for choosing but a little soft in the
 big viewer. They're kept on the laptop, about 1.5 GB for 60,000 photos.
 
+### People: finding and naming who's in your photos
+
+Hearth can find the faces in your photos, put the ones that look like the same person
+together, and let you say who they are. Then the **People** box in the filters shows
+only the photos of the people you tick.
+
+1. Press **People** (above the photos), then **Look for people**. Hearth looks through
+   the open folder in the background while you carry on. It reads every photo, so the
+   drive needs to be plugged in. For 60,000 photos expect one to three hours,
+   depending on the laptop and the drive. Press **Pause** to stop; it picks up where it left
+   off, and once switched on it carries on by itself whenever you open a folder.
+2. On the left, **Unnamed - who are they?** lists piles of faces that look alike,
+   biggest first. Click one, type who it is (e.g. *Mum*) and press **Enter**. If a few
+   faces in the pile are someone else, select those first and type their name instead.
+3. Hearth then finds that person in the rest of your photos by itself. Click their name
+   to see its guesses under **To check**:
+   * **Y** (or *✓ That's right*) when it's right,
+   * type who it really is and press **Enter** when it's someone else,
+   * **N** (*Not them*) when you don't know who it is.
+
+   Select some faces (Ctrl+click, Shift+click, Ctrl+A) to act on just those; with
+   nothing selected, the buttons act on every face shown. Each correction makes the
+   next guesses better.
+4. **Delete** (*Ignore*) puts away faces you don't want to name: strangers, posters,
+   statues. **Seen once** holds faces that don't look like any other.
+5. **Rename…** changes a name; renaming someone to a name that's already used joins
+   the two. **Forget this name…** puts their faces back in the unnamed piles.
+
+In the filters, tick one or more people. With **Only photos with all of them together**
+ticked, every ticked person must be in the photo; otherwise any of them will do.
+**Invert** shows the photos they're *not* in. The details panel lists who is in the
+selected photo.
+
+Hearth only puts a name on a face by itself when it's fairly sure, so expect it to
+miss some faces (side-on, small, blurry, sunglasses) rather than name strangers. Babies
+and children change a lot as they grow: name a few photos from each age.
+
+Everything happens on this computer: the faces and names are kept in `faces.sqlite` in
+Hearth's folder, nothing is uploaded, and **Delete all face data…** in the People
+window removes the lot (your photos aren't touched). Moving or deleting photos with
+Hearth keeps their names in step. If the People button says an extra part is needed,
+close Hearth and run **Install Hearth.bat** again.
+
+Faces are found with two small, freely licensed models from the OpenCV project (YuNet,
+MIT licence, and SFace, Apache 2.0 licence), kept with their licences in
+`hearth/apps/photos/models`.
+
 ### The power filter
 
 All the boxes combine (AND): dates, days of the week, time of day, bank holidays,
@@ -265,7 +312,8 @@ into them, so scrolling a panel never changes a setting by accident.
 
 ## Where things are kept
 
-* Settings, the photo catalogue, thumbnails, downloaded mail headers and the log:
+* Settings, the photo catalogue, thumbnails, the faces and names found in your photos,
+  downloaded mail headers and the log:
   `%APPDATA%\Hearth` (Windows) or `~/Library/Application Support/Hearth` (Mac).
   Deleting that folder resets Hearth; your photos and email are not in it.
 * The Gmail app password: Windows Credential Manager (only if you tick "Remember").

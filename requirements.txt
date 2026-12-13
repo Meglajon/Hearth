@@ -5,3 +5,4 @@ Pillow>=10.0                # reading photos and EXIF data
 pillow-heif>=0.16           # iPhone .HEIC photos
 Send2Trash>=1.8             # deleting to the Recycle Bin instead of permanently
 keyring>=24.0               # remembering the Gmail app password securely
+opencv-python-headless>=4.8  # finding and recognising faces for People (headless: no second copy of Qt)

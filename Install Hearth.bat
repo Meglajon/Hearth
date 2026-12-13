@@ -68,7 +68,7 @@ echo "%HERE%" | find /i "\OneDrive" >nul && (
 rem Are all of Hearth's own files here? An incomplete copy fails later in confusing ways.
 set "STEP=checking Hearth's files"
 set "MISSING="
-for %%f in (requirements.txt hearth\__init__.py hearth\__main__.py hearth\app.py hearth\selftest.py hearth\core\subapp.py hearth\core\paths.py hearth\core\settings.py hearth\apps\__init__.py hearth\apps\photos\__init__.py hearth\apps\photos\view.py hearth\apps\mail\__init__.py hearth\apps\home\__init__.py) do (
+for %%f in (requirements.txt hearth\__init__.py hearth\__main__.py hearth\app.py hearth\selftest.py hearth\core\subapp.py hearth\core\paths.py hearth\core\settings.py hearth\apps\__init__.py hearth\apps\photos\__init__.py hearth\apps\photos\view.py hearth\apps\photos\models\face_recognition_sface_2021dec.onnx hearth\apps\mail\__init__.py hearth\apps\home\__init__.py) do (
   if not exist "%%f" (
     set "MISSING=1"
     echo     missing: %%f
@@ -328,7 +328,7 @@ exit /b 0
 exit /b 0
 
 :check_imports
-"%VPY%" -c "import PySide6.QtWidgets, PIL.Image, pillow_heif, send2trash, keyring; print('Libraries load: PySide6', PySide6.__version__)" >>"%LOG%" 2>&1
+"%VPY%" -c "import PySide6.QtWidgets, PIL.Image, pillow_heif, send2trash, keyring, numpy, cv2; print('Libraries load: PySide6', PySide6.__version__)" >>"%LOG%" 2>&1
 exit /b %errorlevel%
 
 :pip_hints

@@ -3,55 +3,43 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
-import subprocess
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
 from typing import Dict, List, Optional, Set, Tuple
 
-from PySide6.QtCore import (QItemSelection, QItemSelectionModel, QPoint, Qt, QThread, QTimer, QUrl,
-                            Signal)
-from PySide6.QtGui import QDesktopServices, QImage, QTransform
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog,
-                               QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
-                               QMessageBox, QProgressBar, QProgressDialog, QPushButton, QSlider,
-                               QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, Qt, QThread, QTimer, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QProgressBar,
+                               QPushButton, QSlider, QSplitter, QStackedWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from ...core.layout import ElidedLabel, flow_bar, keep_together
 from ...core.paths import pictures_dir
-from ...core.progress import run_chunked
 from ...core.text import human_size
-from . import dupes, edit, filters, imaging, montage, offline, ops
+from . import filters, montage, offline
 from .catalog import Catalog
 from .filters import distance_m
 from .grid import TILE_DEFAULT, TILE_MAX, TILE_MIN, GridView, PhotoDelegate, PhotoModel
 from .meta import PhotoMeta, iter_media, read_meta
-from .panels import FilterPanel, WorkPattern, WorkPatternDialog
+from .panels import FilterPanel
+from .work_pattern import WorkPattern
 from .viewer import ImageCanvas, Viewer
-from .straighten import StraightenDialog
-from .thumbs import ThumbStore, pil_to_qimage
+from .thumbs import ThumbStore
 from .video import VIDEO_OK, VideoPlayer
+from .view_actions import ActionsMixin, add_menu_item
 from .view_books import BooksMixin
+from .view_files import FilesMixin
+from .view_marks import MarksMixin
 from .view_offline import OfflineMixin
+from .view_people import PeopleMixin
+from .view_tools import ToolsMixin
+from .view_viewer import ViewerMixin
 
 log = logging.getLogger("hearth.photos")
 
 SORTS = ["Oldest first", "Newest first", "File name", "Largest first", "Blurriest first"]
 
-SHORTCUTS_HELP = """<b>In the grid</b><br>
-Arrow keys - move &nbsp;·&nbsp; Shift+arrows / Shift+click - select a range &nbsp;·&nbsp; Ctrl+click - add to selection<br>
-Ctrl+A - select everything shown<br>
-<b>X</b> or Delete - mark Reject &nbsp;·&nbsp; <b>K</b> or P - mark Keep &nbsp;·&nbsp; <b>U</b> - clear the mark<br>
-<b>C</b> - copy to the current photo book<br>
-<b>R</b> / <b>L</b> - rotate right / left (lossless for phone photos) &nbsp;·&nbsp; <b>S</b> - straighten…<br>
-Space, Enter or double-click - open the big viewer &nbsp;·&nbsp; <b>O</b> - open in your default app<br>
-Ctrl + mouse wheel, or Ctrl + / Ctrl - &nbsp;- change thumbnail size<br><br>
-<b>In the big viewer</b><br>
-← → or mouse wheel - previous / next &nbsp;·&nbsp; X, K, U, C - as above, then moves to the next photo<br>
-Esc or Enter - back to the grid<br><br>
-Nothing is deleted until you press <b>Delete rejected…</b>, and then files go to the Recycle Bin."""
 
 
 class ScanThread(QThread):
@@ -110,9 +98,10 @@ class ScanThread(QThread):
                 self.done.emit(self.token)
 
 
-class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
-    """The Photos screen. Photo books are in view_books.py, browsing without the drive in
-    view_offline.py."""
+class PhotosWidget(MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, ActionsMixin,
+                   BooksMixin, OfflineMixin, PeopleMixin, QWidget):
+    """The Photos screen. Its parts live in the view_*.py mixins: photo books, browsing
+    without the drive, people, the big viewer, file changes and so on."""
 
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
@@ -138,9 +127,11 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
         self._cached: Dict[str, PhotoMeta] = {}
         self._was_preparing = False
         self.last_delete_report = ([], [], "")
+        self._init_people()
 
         self._build_ui()
         self._wire()
+        self._wire_people()
 
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
@@ -235,6 +226,7 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
             b.setChecked(bool(self.settings.get(key, True)))
             b.setToolTip(tip + " to give the photos more room")
             row.addWidget(b)
+        row.addWidget(self._build_people_button())
         row.addWidget(self.search)
         row.addWidget(self.sort)
         row.addWidget(keep_together(QLabel("Size"), self.zoom))
@@ -514,7 +506,7 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
             a.setEnabled(False)
         for p, is_reachable in recent:
             label = p if is_reachable else f"{p}   (drive not plugged in - saved previews)"
-            _menu_item(self.recent_menu, label, lambda *_, p=p: self.open_folder(p))
+            add_menu_item(self.recent_menu, label, lambda *_, p=p: self.open_folder(p))
 
     def choose_folder(self) -> None:
         start = self.root or str(pictures_dir())
@@ -570,6 +562,7 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
         self.scan.start()
 
     def _stop_scan(self) -> None:
+        self.stop_face_scan()                   # it reads the same drive; resumes after
         if self.scan is not None:
             self.scan.stop()
             self.scan.wait(8000)
@@ -585,6 +578,7 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
         gone = [p for p in cached if p not in files]
         if gone and self.subfolders.isChecked():
             self.catalog.remove(gone)           # deleted outside Hearth
+            self.faces_gone(gone)
         self.items = {p: m for p, m in cached.items()
                       if p in files and (m.size, m.mtime) == files[p]}
         self._library_changed(keep_view=True)
@@ -624,6 +618,7 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
             if self.thumbs.peek(m.path) is None:
                 self.thumbs.request(m, urgent=False)
         self._update_drive_bar()                # photos waiting to be collected?
+        self.resume_face_scan()
 
     def _library_changed(self, keep_view: bool = False) -> None:
         cams: Dict[str, int] = {}
@@ -719,6 +714,7 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
                     [m.sharp for m in self.items.values() if m.sharp is not None], 10)
             spec = self.filter.spec()
             spec.text = self.search.text().strip()
+            spec.people_paths = self.people_paths()
             shown = filters.apply(self.items.values(), spec)
             mode = self.filter.book_mode()
             if mode == 1:
@@ -873,6 +869,9 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
             lines.append(mark)
         if m.path in self.book_sources:
             lines.append("<span style='color:#4c9aff'>In the current photo book</span>")
+        who = self.people_line(m.path)
+        if who:
+            lines.append(f"👤 {_esc(who)}")
         folder = _esc(os.path.dirname(m.path)).replace("\\", "\\\u200b").replace("/", "/\u200b")
         lines.append(f"<span style='color:#9aa0a8'>{folder}</span>")
         if len(selected) > 1:
@@ -973,674 +972,14 @@ class PhotosWidget(BooksMixin, OfflineMixin, QWidget):
         self.delegate.clear_scaled()
         self.grid.viewport().update()
 
-    # ================================================================ marking
-    def _grid_action(self, action: str) -> None:
-        if action == "keep":
-            self.mark(1)
-        elif action == "reject":
-            self.mark(-1)
-        elif action == "clear":
-            self.mark(0)
-        elif action == "book":
-            self.copy_to_book()
-        elif action == "open":
-            self.open_viewer()
-        elif action == "external":
-            self.open_external()
-        elif action in ("rotate_cw", "rotate_ccw"):
-            self.rotate_selected(action == "rotate_cw")
-        elif action == "straighten":
-            self.straighten_current()
-
-    def _set_flags(self, metas: List[PhotoMeta], flag: int) -> None:
-        for m in metas:
-            m.flag = flag
-        self.catalog.set_flag([m.path for m in metas], flag)
-
-    def mark(self, flag: int) -> None:
-        metas = self._selected()
-        if not metas:
-            self.ctx.set_status("Select one or more photos first.")
-            return
-        single_row = self.grid.currentIndex().row() if len(metas) == 1 else -1
-        self._set_flags(metas, flag)
-        if self.filter.uses_marks() and self.groups is None:
-            self._refresh(keep_view=True)                      # marked photos may leave the current view
-        else:
-            if len(metas) > 200:
-                self.grid.viewport().update()
-            else:
-                for m in metas:
-                    self._repaint(m.path)
-            if single_row >= 0 and single_row + 1 < len(self.model.items):
-                self.grid.setCurrentIndex(self.model.index(single_row + 1, 0))   # move on
-            self._update_counts()
-            self._update_info()
-        word = {1: "Keep", -1: "Reject", 0: "unmarked"}[flag]
-        self.ctx.set_status(f"{len(metas):,} marked {word}." if flag else f"{len(metas):,} marks cleared.")
-
-    def mark_all_shown(self, flag: int) -> None:
-        metas = list(self.model.items)
-        if not metas:
-            return
-        if flag == -1:
-            answer = QMessageBox.question(
-                self, "Mark as Reject",
-                f"Mark all {len(metas):,} photos currently shown as Reject?\n\n"
-                "Nothing is deleted yet - you can still review them and clear marks.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No)
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-        self._set_flags(metas, flag)
-        if self.filter.uses_marks() and self.groups is None:
-            self._refresh(keep_view=True)
-        else:
-            self.grid.viewport().update()
-            self._update_counts()
-            self._update_info()
-
-    def select_same_day(self) -> None:
-        m = self._current()
-        if m is None or m.taken is None:
-            return
-        day = m.taken.date()
-        sel = self.grid.selectionModel()
-        from PySide6.QtCore import QItemSelection, QItemSelectionModel
-        selection = QItemSelection()
-        for row, other in enumerate(self.model.items):
-            if other.taken and other.taken.date() == day:
-                idx = self.model.index(row, 0)
-                selection.select(idx, idx)
-        sel.select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
-        self.ctx.set_status(f"Selected everything shown from {day.strftime('%A %d %B %Y')}.")
-
-    # ================================================================ montage
-    def montage_pool(self) -> Tuple[List[PhotoMeta], str]:
-        selected = self._selected()
-        if len(selected) > 1:
-            pool = selected
-            text = (f"Using the {len(pool):,} selected photos. To use everything shown instead, "
-                    "close this and click a single photo first.")
-        else:
-            pool = list(self.model.items)
-            desc = self.filter.describe() if self.groups is None else ""
-            text = (f"Using the {len(pool):,} photos shown in the browser"
-                    + (f" (filter: {desc})" if desc else "") + ". Tip: filter first - e.g. "
-                    "'Evenings & weekends', 'Hide copies', 'At least 2 MP' - or select photos.")
-        return pool, text
-
-    def open_montage(self):
-        from .montage_dialog import MontageDialog
-        if self._needs_drive("make a montage (it needs the full-size photos)"):
-            return None
-        pool, text = self.montage_pool()
-        if not [m for m in pool if m.kind == "image"]:
-            QMessageBox.information(self, "Photo montage", "There are no photos to use - open a "
-                                    "folder and show (or select) some photos first.")
-            return None
-        dlg = MontageDialog(pool, text, self.thumbs.cache_dir, self.settings, self,
-                            current=self._current())
-        self._montage_dialog = dlg
-        dlg.finished.connect(lambda *_: self._montage_closed(dlg))
-        dlg.open()
-        return dlg
-
-    def _montage_closed(self, dlg) -> None:
-        analysed = [m for m in getattr(dlg, "analysed_metas", []) if m.dhash]
-        if analysed:
-            self.catalog.upsert_many(analysed)
-        self._montage_dialog = None
-
-    # ================================================================ rotate & straighten
-    def _after_edit(self, m: PhotoMeta, stand_in: Optional[QImage] = None) -> None:
-        """A photo's file has changed: re-read it and redraw its thumbnail.
-
-        stand_in is shown until the new thumbnail is made (for a rotation: the old
-        one turned round, so the change shows at once even on a slow external drive).
-        """
-        for cp in (imaging.thumb_cache_path(self.thumbs.cache_dir, m.path, m.size, m.mtime),
-                   imaging.legacy_cache_path(self.thumbs.cache_dir, m.path, m.size, m.mtime)):
-            try:
-                cp.unlink()                         # kept under the old size: no longer true
-            except OSError:
-                pass
-        self.delegate.drop(m.path)
-        fresh = read_meta(m.path)
-        flag = m.flag
-        for field in ("size", "mtime", "taken", "date_source", "time_known", "width", "height",
-                      "make", "model", "lat", "lon", "kind", "origin"):
-            setattr(m, field, getattr(fresh, field))
-        m.flag, m.sharp, m.dhash = flag, None, None
-        self.thumbs.refresh(m, stand_in)
-        self.catalog.upsert_many([m])
-        self._repaint(m.path)
-
-    def _rotate(self, metas: List[PhotoMeta], clockwise: bool) -> bool:
-        if self._needs_drive("rotate photos"):
-            return False
-        photos = [m for m in metas if m.kind == "image"]
-        if not photos:
-            self.ctx.set_status("Videos can't be rotated here - only photos.")
-            return False
-        failed: List[Tuple[str, str]] = []
-        redrawn = 0
-        turn = QTransform().rotate(90 if clockwise else -90)
-
-        def step(chunk: List[PhotoMeta]) -> None:
-            nonlocal redrawn
-            for m in chunk:
-                old = self.thumbs.peek(m.path)
-                try:
-                    if edit.rotate(m.path, clockwise) == "redrawn":
-                        redrawn += 1
-                except (edit.EditError, OSError) as e:
-                    log.warning("Rotate failed for %s: %s", m.path, e)
-                    failed.append((m.name, str(e)))
-                    continue
-                except Exception as e:              # never fail silently
-                    log.exception("Rotate failed for %s", m.path)
-                    failed.append((m.name, f"unexpected problem: {e}"))
-                    continue
-                try:
-                    self._after_edit(m, old.transformed(turn) if old is not None else None)
-                except Exception:
-                    log.exception("Redrawing %s after rotating it failed", m.path)
-
-        run_chunked(self, f"Rotating {len(photos):,} photos…", photos, step, chunk=4)
-        done = len(photos) - len(failed)
-        way = "right" if clockwise else "left"
-        msg = f"{done:,} photo{'s' if done != 1 else ''} rotated {way}."
-        if redrawn:
-            msg += f" {redrawn} had to be saved again (the originals are in the Recycle Bin)."
-        self.ctx.set_status(msg)
-        if failed:
-            QMessageBox.warning(self, "Rotate", "Some photos couldn't be rotated:\n" +
-                                "\n".join(f"{n}: {e}" for n, e in failed[:8]))
-        self._update_info()
-        return done > 0
-
-    def rotate_selected(self, clockwise: bool = True) -> None:
-        metas = self._selected()
-        if not metas:
-            self.ctx.set_status("Select one or more photos first.")
-            return
-        self._rotate(metas, clockwise)
-
-    def straighten_current(self, m: Optional[PhotoMeta] = None, angle: Optional[float] = None) -> bool:
-        """Open the Straighten window for one photo (or apply `angle` directly)."""
-        m = m or self._current()
-        if m is None:
-            self.ctx.set_status("Select a photo first.")
-            return False
-        if self._needs_drive("straighten photos"):
-            return False
-        if m.kind != "image":
-            self.ctx.set_status("Only photos can be straightened, not videos.")
-            return False
-        if angle is None:
-            try:
-                preview = pil_to_qimage(imaging.load_scaled(m.path, 1600))
-            except Exception as e:
-                QMessageBox.warning(self, "Straighten", f"Couldn't open {m.name}: {e}")
-                return False
-            dlg = StraightenDialog(preview, m.name, self)
-            if not dlg.exec():
-                return False
-            angle = dlg.angle()
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            where = edit.straighten(m.path, angle)
-            self._after_edit(m)
-        except (edit.EditError, OSError) as e:
-            QMessageBox.warning(self, "Straighten", f"Couldn't straighten {m.name}:\n{e}")
-            return False
-        except Exception as e:
-            log.exception("Straighten failed for %s", m.path)
-            QMessageBox.warning(self, "Straighten", f"Couldn't straighten {m.name}:\n{e}")
-            return False
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.ctx.set_status(f"{m.name} straightened by {angle:+.1f}°. The original is in {where}.")
-        self._update_info()
-        return True
-
-    # ================================================================ deleting
-    def release_videos(self) -> None:
-        """Let go of any video file being shown, so it can be moved or deleted."""
-        self._side_video_timer.stop()
-        for player in (self.side_player, self.viewer.player):
-            if player is not None:
-                player.release()
-
-    def _forget(self, paths: List[str]) -> None:
-        for p in paths:
-            self.items.pop(p, None)
-            self.thumbs.forget(p)
-            self.delegate.drop(p)
-            self.book_sources.discard(p)
-        self.catalog.remove(paths)
-
-    def delete_rejected(self, confirm: bool = True) -> int:
-        """Move everything marked Reject to the Recycle Bin. Returns how many were removed."""
-        rejected = [m for m in self.items.values() if m.flag == -1]
-        if not rejected:
-            if confirm:
-                QMessageBox.information(self, "Photos", "Nothing is marked Reject.")
-            return 0
-        if self._needs_drive("delete photos"):
-            return 0
-        self.release_videos()
-        size = human_size(sum(m.size for m in rejected))
-        use_bin = ops.recycle_bin_available()
-        where = ("the Recycle Bin, where you can restore them if you change your mind" if use_bin
-                 else f"a '{ops.TRASH_DIR_NAME}' folder inside this library (the Recycle Bin "
-                      "helper isn't installed), where you can check them before deleting for good")
-        if confirm:
-            answer = QMessageBox.question(
-                self, "Delete rejected photos",
-                f"Move {len(rejected):,} rejected files ({size}) to {where}?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No)
-            if answer != QMessageBox.StandardButton.Yes:
-                return 0
-        removed: List[str] = []
-        failed: List[Tuple[str, str]] = []
-        went = {"where": ""}
-        fallback_dir = ops.new_trash_dir(self.root)
-
-        def step(chunk: List[PhotoMeta]) -> None:
-            r, f, w = ops.trash([m.path for m in chunk], use_recycle_bin=use_bin,
-                                fallback_dir=fallback_dir)
-            removed.extend(r)
-            failed.extend(f)
-            went["where"] = w
-
-        run_chunked(self, f"Removing {len(rejected):,} files…", rejected, step)
-        self._forget(removed)
-        self._refresh(keep_view=True)
-        self._library_changed(keep_view=True)
-        msg = f"{len(removed):,} files moved to {went['where'] or 'the Recycle Bin'}."
-        if failed:
-            msg += f"\n\n{len(failed)} could not be removed (they are still marked Reject):\n"
-            msg += "\n".join(f"{os.path.basename(p)}: {e}" for p, e in failed[:8])
-        if confirm:
-            QMessageBox.information(self, "Photos", msg)
-        self.ctx.set_status(msg.splitlines()[0])
-        self.last_delete_report = (removed, failed, went["where"])
-        return len(removed)
-
-    # ================================================================ moving
-    def move_selected(self, dest: str = "") -> None:
-        metas = self._selected()
-        if not metas:
-            self.ctx.set_status("Select one or more photos first.")
-            return
-        if self._needs_drive("move photos"):
-            return
-        if not dest:
-            dest = QFileDialog.getExistingDirectory(self, f"Move {len(metas):,} files to…",
-                                                    self.settings.get("last_move", self.root))
-        if not dest:
-            return
-        dest = os.path.normpath(dest)
-        self.settings.set("last_move", dest)
-        self.release_videos()
-        moved: List[Tuple[str, str]] = []
-        failed: List[Tuple[str, str]] = []
-
-        def step(chunk: List[PhotoMeta]) -> None:
-            d, f = ops.move_to([m.path for m in chunk], dest)
-            moved.extend(d)
-            failed.extend(f)
-
-        run_chunked(self, f"Moving {len(metas):,} files…", metas, step)
-        root_prefix = self.root.rstrip(os.sep) + os.sep
-        for old, new in moved:
-            m = self.items.pop(old, None)
-            self.thumbs.forget(old)
-            self.delegate.drop(old)
-            self.catalog.rename(old, new)
-            if old in self.book_sources:
-                self.book_sources.discard(old)
-                self.book_sources.add(new)
-            inside = new.startswith(root_prefix) and (
-                self.subfolders.isChecked() or os.path.dirname(new) == self.root)
-            if m is not None and inside:
-                m.path = new
-                try:
-                    m.mtime = os.path.getmtime(new)
-                except OSError:
-                    pass
-                self.items[new] = m
-        if moved:
-            new_paths = {n for _, n in moved}
-            self.catalog.upsert_many([m for m in self.items.values() if m.path in new_paths])
-        self._refresh(keep_view=True)
-        msg = f"{len(moved):,} files moved to {dest}."
-        if failed:
-            msg += f" {len(failed)} failed."
-            QMessageBox.warning(self, "Photos", "Some files couldn't be moved:\n" +
-                                "\n".join(f"{os.path.basename(p)}: {e}" for p, e in failed[:8]))
-        self.ctx.set_status(msg)
-
-    # ================================================================ duplicates
-    def find_exact_duplicates(self) -> None:
-        metas = list(self.items.values())
-        if not metas or self._needs_drive("compare the files"):
-            return
-        dlg = QProgressDialog("Comparing files…", "", 0, 0, self)
-        dlg.setCancelButton(None)
-        dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg.setMinimumDuration(300)
-
-        def progress(done: int, total: int) -> None:
-            if done % 5 == 0 or done == total:
-                dlg.setMaximum(total)
-                dlg.setValue(done)
-                QApplication.processEvents()
-
-        groups = dupes.exact_groups(metas, progress)
-        dlg.close()
-        if not groups:
-            QMessageBox.information(self, "Photos", "No identical copies found in this folder.")
-            return
-        extra = dupes.extras(groups)
-        self._show_groups(groups, f"{len(groups):,} sets of identical copies "
-                          f"({len(extra):,} spare files, {human_size(sum(m.size for m in extra))}). "
-                          "The first in each set is the one to keep.")
-
-    def find_similar(self) -> None:
-        images = [m for m in self.items.values() if m.kind == "image"]
-        if not images:
-            return
-        ready = sum(1 for m in images if m.dhash)
-        if ready < len(images):
-            answer = QMessageBox.question(
-                self, "Find similar shots",
-                f"{ready:,} of {len(images):,} photos have been analysed so far (it happens in "
-                "the background while thumbnails are prepared).\n\nSearch the ones analysed so far?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-        groups = dupes.similar_groups(images)
-        if not groups:
-            QMessageBox.information(self, "Photos", "No look-alike shots found.")
-            return
-        extra = dupes.extras(groups)
-        self._show_groups(groups, f"{len(groups):,} sets of look-alike shots taken moments apart "
-                          f"({len(extra):,} spares). The sharpest in each set comes first - "
-                          "check before rejecting, the sharpest isn't always the best.")
-
-    def _show_groups(self, groups: List[List[PhotoMeta]], text: str) -> None:
-        self.group_list = groups
-        self.groups = dupes.group_index(groups)
-        self.banner_label.setText(text)
-        self.banner.setVisible(True)
-        self.filter.setEnabled(False)
-        self._refresh()
-
-    def close_results(self, refresh: bool = True) -> None:
-        if self.groups is None:
-            return
-        self.groups = None
-        self.group_list = []
-        self.banner.setVisible(False)
-        self.filter.setEnabled(True)
-        if refresh:
-            self._refresh()
-
-    def reject_extras(self) -> None:
-        extra = [m for m in dupes.extras(self.group_list) if m.path in self.items]
-        if extra:
-            self._set_flags(extra, -1)
-            self.grid.viewport().update()
-            self._update_counts()
-            self.ctx.set_status(f"{len(extra):,} spares marked Reject. Review, then 'Delete rejected…'.")
-
-    # ================================================================ viewer
-    def open_viewer(self) -> None:
-        if not self.model.items:
-            return
-        idx = self.grid.currentIndex()
-        self.viewer_row = idx.row() if idx.isValid() else 0
-        self._viewer_dirty = False
-        if self.side_player is not None:
-            self.side_player.release()
-        self.side_stack.setCurrentWidget(self.side_canvas)
-        self.pages.setCurrentIndex(1)
-        self.viewer.setFocus()
-        self._show_in_viewer()
-
-    def _show_in_viewer(self) -> None:
-        m = self.model.meta_at(self.viewer_row)
-        if m is None:
-            self.close_viewer()
-            return
-        position = f"{self.viewer_row + 1:,} / {len(self.model.items):,}"
-        if self.is_offline:
-            missing = ("No saved preview of this one yet.\nPlug the drive in to see it."
-                       if self.thumbs.failed(m.path) else "")
-            self.viewer.show_photo(m, self.thumbs.get(m), position, m.path in self.book_sources,
-                                   is_offline=True, missing_text=missing)
-            return
-        self.viewer.show_photo(m, self.thumbs.peek(m.path), position, m.path in self.book_sources)
-        if m.kind == "image":
-            self._preview_timer.start()
-
-    def _request_viewer_preview(self) -> None:
-        m = self.model.meta_at(self.viewer_row)
-        if (m is not None and m.kind == "image" and self.pages.currentIndex() == 1
-                and not self.is_offline):
-            self.thumbs.request_preview(m.path, 2000)
-
-    def viewer_step(self, delta: int) -> None:
-        row = max(0, min(len(self.model.items) - 1, self.viewer_row + delta))
-        if row != self.viewer_row:
-            self.viewer_row = row
-            self._show_in_viewer()
-
-    def viewer_action(self, action: str) -> None:
-        m = self.model.meta_at(self.viewer_row)
-        if m is None:
-            return
-        if action in ("keep", "reject", "clear"):
-            self._set_flags([m], {"keep": 1, "reject": -1, "clear": 0}[action])
-            self._viewer_dirty = True
-            if self.viewer_row + 1 < len(self.model.items):
-                self.viewer_step(1)
-            else:
-                self._show_in_viewer()
-        elif action == "book":
-            self.copy_to_book([m])
-            self._show_in_viewer()
-            self.viewer.setFocus()
-        elif action in ("rotate_cw", "rotate_ccw"):
-            if m.kind != "image":
-                self.ctx.set_status("Videos can't be rotated here - only photos.")
-                return
-            big = self.viewer.canvas.image()
-            if self._rotate([m], action == "rotate_cw"):
-                self._show_in_viewer()
-                if big is not None:                 # turn what's on screen straight away
-                    turn = QTransform().rotate(90 if action == "rotate_cw" else -90)
-                    self.viewer.canvas.set_image(big.transformed(turn))
-            self.viewer.setFocus()
-        elif action == "straighten":
-            if self.straighten_current(m):
-                self._show_in_viewer()
-            self.viewer.setFocus()
-        elif action == "external":
-            if self._needs_drive("open the photo"):
-                return
-            if self.viewer.player is not None and self.viewer.player.is_playing():
-                self.viewer.player.toggle()
-            QDesktopServices.openUrl(QUrl.fromLocalFile(m.path))
-
-    def close_viewer(self) -> None:
-        self.viewer.stop_video()
-        self.pages.setCurrentIndex(0)
-        row = self.viewer_row
-        if self._viewer_dirty and self.filter.uses_marks() and self.groups is None:
-            self._refresh(keep_view=True)
-        else:
-            self.grid.viewport().update()
-            self._update_counts()
-        if 0 <= row < len(self.model.items):
-            idx = self.model.index(row, 0)
-            self.grid.setCurrentIndex(idx)
-            self.grid.scrollTo(idx, QAbstractItemView.ScrollHint.EnsureVisible)
-        self.grid.setFocus()
-
-    # ================================================================ misc actions
-    def _context_menu(self, pos) -> None:
-        idx = self.grid.indexAt(pos)
-        if not idx.isValid():
-            return
-        if not self.grid.selectionModel().isSelected(idx):
-            self.grid.setCurrentIndex(idx)
-        n = len(self._selected())
-        menu = QMenu(self)
-        _menu_item(menu, f"✓ Keep ({n})", lambda *_: self.mark(1))
-        _menu_item(menu, f"✕ Reject ({n})", lambda *_: self.mark(-1))
-        _menu_item(menu, "Clear mark", lambda *_: self.mark(0))
-        menu.addSeparator()
-        _menu_item(menu, "Copy to photo book", lambda *_: self.copy_to_book())
-        menu.addSeparator()
-        _menu_item(menu, "Rotate right (R)", lambda *_: self.rotate_selected(True))
-        _menu_item(menu, "Rotate left (L)", lambda *_: self.rotate_selected(False))
-        _menu_item(menu, "Straighten… (S)", lambda *_: self.straighten_current())
-        _menu_item(menu, "Move to…", lambda *_: self.move_selected())
-        menu.addSeparator()
-        _menu_item(menu, "Select everything from the same day", lambda *_: self.select_same_day())
-        _menu_item(menu, "Open big viewer", lambda *_: self.open_viewer())
-        _menu_item(menu, "Open in default app", lambda *_: self.open_external())
-        _menu_item(menu, "Show in folder", lambda *_: self.reveal())
-        menu.exec(self.grid.viewport().mapToGlobal(pos))
-
-    def open_external(self) -> None:
-        m = self._current()
-        if m is not None and not self._needs_drive("open the photo"):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(m.path))
-
-    def reveal(self) -> None:
-        m = self._current()
-        if m is None or self._needs_drive("show the photo's folder"):
-            return
-        try:
-            if sys.platform.startswith("win"):
-                subprocess.Popen(["explorer", "/select,", os.path.normpath(m.path)])
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", "-R", m.path])
-            else:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(m.path)))
-        except OSError:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(m.path)))
-
-    def open_map(self) -> None:
-        m = self._current()
-        if m is not None and m.lat is not None:
-            QDesktopServices.openUrl(QUrl(f"https://www.google.com/maps?q={m.lat:.6f},{m.lon:.6f}"))
-
-    def edit_pattern(self) -> None:
-        dlg = WorkPatternDialog(self.pattern, self)
-        if dlg.exec():
-            self.filter.refresh_pattern()
-            self._schedule_refresh()
-
-    def set_place_from_selected(self) -> None:
-        m = self._current()
-        if m is None or m.lat is None:
-            QMessageBox.information(
-                self, "Work location",
-                "Select a photo that has a location recorded (most phone photos do), "
-                "taken at your workplace, then click this again.")
-            return
-        self.pattern.place = (m.lat, m.lon)
-        self.pattern.save()
-        self.filter.refresh_pattern()
-        near = sum(1 for x in self.items.values() if x.lat is not None
-                   and distance_m(x.lat, x.lon, m.lat, m.lon) <= self.pattern.radius)
-        self.ctx.set_status(f"Work location set from {m.name}. {near:,} photos in this folder "
-                            f"were taken within {self.pattern.radius} m of it.")
-        self._update_info()
-        self._schedule_refresh()
-
-    def detect_work_place(self, ask: bool = True):
-        """Suggest the work location from where working-hours photos cluster."""
-        p = self.pattern
-        found = filters.suggest_work_place(self.items.values(), p.days, p.start, p.end, p.days_off)
-        if not ask:
-            return found
-        if found is None:
-            QMessageBox.information(
-                self, "Work location",
-                "Couldn't work it out from this folder - there aren't enough working-hours "
-                "photos with a location in one place.\n\nSelect a photo you took at work and "
-                "click 'Use selected photo' instead.")
-            return None
-        lat, lon, count, days = found
-        box = QMessageBox(self)
-        box.setWindowTitle("Work location")
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setText(f"{count:,} of your working-hours photos, on {days} different days, were "
-                    f"taken around one spot ({lat:.4f}, {lon:.4f}).\n\nUse that as your work location?")
-        yes = box.addButton("Yes, that's work", QMessageBox.ButtonRole.AcceptRole)
-        see = box.addButton("Show on map first", QMessageBox.ButtonRole.ActionRole)
-        box.addButton("No", QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked is see:
-            QDesktopServices.openUrl(QUrl(f"https://www.google.com/maps?q={lat:.6f},{lon:.6f}"))
-            again = QMessageBox.question(
-                self, "Work location", "Is the place on the map your workplace?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            if again != QMessageBox.StandardButton.Yes:
-                return None
-        elif clicked is not yes:
-            return None
-        self.pattern.place = (lat, lon)
-        self.pattern.save()
-        self.filter.refresh_pattern()
-        self.ctx.set_status("Work location set. Choose 'Taken at work' under Where to use it.")
-        self._update_info()
-        self._schedule_refresh()
-        return found
-
-    def show_work_place(self) -> None:
-        if self.pattern.place:
-            lat, lon = self.pattern.place
-            QDesktopServices.openUrl(QUrl(f"https://www.google.com/maps?q={lat:.6f},{lon:.6f}"))
-
-    def clear_thumb_cache(self) -> None:
-        answer = QMessageBox.question(
-            self, "Clear thumbnail cache",
-            "Remove all saved thumbnails? They are rebuilt automatically when needed. "
-            "Your photos are not touched.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        if answer == QMessageBox.StandardButton.Yes:
-            shutil.rmtree(self.thumbs.cache_dir, ignore_errors=True)
-            self.ctx.set_status("Thumbnail cache cleared.")
-
-    def show_shortcuts(self) -> None:
-        box = QMessageBox(self)
-        box.setWindowTitle("Keyboard shortcuts")
-        box.setTextFormat(Qt.TextFormat.RichText)
-        box.setText(SHORTCUTS_HELP)
-        box.exec()
-
     def shutdown(self) -> None:
         self._house_timer.stop()
         self._bg_timer.stop()
         self.release_videos()
         self._stop_scan()
+        self.shutdown_people()
         self.thumbs.shutdown()
         self.catalog.close()
-
-
-def _menu_item(menu: QMenu, text: str, fn) -> None:
-    action = menu.addAction(text)
-    action.triggered.connect(fn)
 
 
 def _esc(text: str) -> str:

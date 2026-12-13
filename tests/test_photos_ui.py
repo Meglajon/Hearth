@@ -17,7 +17,9 @@ from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 from hearth.apps.photos.meta import read_meta  # noqa: E402
-from hearth.apps.photos.panels import ALL_YEARS, FilterPanel, WorkPattern, pydate  # noqa: E402
+from hearth.apps.photos.panels import ALL_YEARS, FilterPanel  # noqa: E402
+from hearth.apps.photos.qt_values import pydate  # noqa: E402
+from hearth.apps.photos.work_pattern import WorkPattern  # noqa: E402
 from hearth.apps.photos.thumbs import ThumbStore  # noqa: E402
 
 

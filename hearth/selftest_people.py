@@ -1,0 +1,95 @@
+"""Self-test step for People: find faces in a small folder of portraits, name one person,
+check Hearth suggests the same person in their other photos, and filter by them.
+
+Part of selftest.py (which was too long to take it); uses the same check/pump/shot helpers.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Callable
+
+PORTRAITS = Path(__file__).resolve().parent.parent / "tests" / "data"   # public-domain test faces
+
+
+def _make_people_folder(folder: str) -> bool:
+    """Two people, each in more than one photo: the astronaut three times (as taken,
+    mirrored, smaller) and the cameraman twice. False if the test pictures are missing."""
+    from PIL import Image, ImageOps
+
+    astronaut, cameraman = PORTRAITS / "face_astronaut.png", PORTRAITS / "face_cameraman.png"
+    if not astronaut.is_file() or not cameraman.is_file():
+        return False
+    os.makedirs(folder, exist_ok=True)
+    first = Image.open(astronaut).convert("RGB")
+    second = Image.open(cameraman).convert("RGB")
+    first.save(os.path.join(folder, "trip 1.jpg"))
+    ImageOps.mirror(first).save(os.path.join(folder, "trip 2.jpg"))
+    first.resize((300, 300)).save(os.path.join(folder, "trip 3.jpg"))
+    second.save(os.path.join(folder, "garden 1.jpg"))
+    ImageOps.mirror(second).save(os.path.join(folder, "garden 2.jpg"))
+    return True
+
+
+def people_checks(photos, work: str, check: Callable, pump: Callable, wait_for: Callable,
+                  shot: Callable, window) -> None:
+    """Run the People step, then put the Photos screen back on the library it was showing."""
+    from .apps.photos import faces
+
+    reason = faces.missing_reason()
+    if not check("People: face finding is installed", not reason, reason):
+        return
+    folder = os.path.join(work, "People test")
+    if not check("People: test portraits found", _make_people_folder(folder), str(PORTRAITS)):
+        return
+    library = photos.root
+    photos.open_folder(folder)
+    wait_for(lambda: photos.scan is not None and photos.scan.isFinished() and len(photos.items) == 5, 30)
+    pump(0.3)
+    try:
+        _find_and_name(photos, folder, check, pump, wait_for, shot, window)
+    finally:
+        if photos.people_window is not None:
+            photos.people_window.close()
+        photos.filter.clear()
+        photos.open_folder(library)
+        wait_for(lambda: photos.scan is not None and photos.scan.isFinished(), 60)
+        pump(0.3)
+
+
+def _find_and_name(photos, folder: str, check: Callable, pump: Callable, wait_for: Callable,
+                   shot: Callable, window) -> None:
+    photos.open_people()
+    people = photos.people_window
+    check("People: window opens", people is not None and people.isVisible())
+    people.scan_btn.click()
+    wait_for(lambda: photos.face_scan is None, 120)
+    pump(0.3)
+    store = photos.face_store
+    looked, found = store.scanned_count()
+    check("People: faces found in every portrait", looked == 5 and found == 5,
+          f"{found} faces in {looked} photos")
+    piles = store.piles(min_faces=2)
+    check("People: look-alikes put together", sorted(p.faces for p in piles) == [2, 3],
+          str([p.faces for p in piles]))
+    first = os.path.join(folder, "trip 1.jpg")
+    face = store.faces_in(first)[0]
+    store.name_faces([face.id], "Eileen")
+    people._act(lambda: None)                     # what the window does after naming
+    wait_for(lambda: len(store.names_in(os.path.join(folder, "trip 3.jpg"))) == 1, 20)
+    pump(0.5)
+    eileen = store.person_named("Eileen")
+    check("People: her other photos suggested",
+          eileen is not None and len(store.faces_of(eileen)) == 3,
+          f"{len(store.faces_of(eileen)) if eileen else 0} faces named Eileen")
+    people.refresh()
+    shot(people, "10_people.png")
+    photos.filter.people.tick(eileen)
+    photos._refresh()
+    shown = sorted(os.path.basename(m.path) for m in photos.model.items)
+    check("People: filter shows only her photos", shown == ["trip 1.jpg", "trip 2.jpg", "trip 3.jpg"],
+          ", ".join(shown))
+    photos.grid.setCurrentIndex(photos.model.index(0, 0))
+    pump(0.3)
+    check("People: details say who is in the photo", "Eileen" in photos.info_label.text())
+    shot(window, "10b_photos_people_filter.png")
