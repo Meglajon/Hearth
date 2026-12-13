@@ -74,6 +74,9 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
         self.preview_maker: Optional[PreviewMaker] = None
         self._preview_token = 0
         self._preview_progress: Optional[Tuple[int, int]] = None   # (made, to make)
+        self._drive_searcher = None              # worker that looks for the drive on other letters
+        self._drive_search = None                # its search under way, if any (a Future)
+        self._drive_search_ticks = 0
         self.last_delete_report = ([], [], "")
         self._init_people()
 
@@ -323,6 +326,9 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
         self.act_new_book = book_menu.addAction("New photo book…")
         self.act_existing_book = book_menu.addAction("Use an existing folder…")
         self.act_open_book = book_menu.addAction("Open this book's folder")
+        self.act_find_book = book_menu.addAction("Find this book's folder…")
+        self.act_find_book.setToolTip("If you moved or renamed the photo book's folder, show "
+                                      "Hearth where it is now")
         self.book_new.setMenu(book_menu)
         self.book_btn = QPushButton("Copy selected → book (C)")
         self.move_btn = QPushButton("Move to…")
@@ -420,6 +426,7 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
         self.act_new_book.triggered.connect(lambda *_: self.new_book())
         self.act_existing_book.triggered.connect(lambda *_: self.use_existing_book())
         self.act_open_book.triggered.connect(lambda *_: self.open_book_folder())
+        self.act_find_book.triggered.connect(lambda *_: self.find_book_folder())
         self.book_btn.clicked.connect(lambda *_: self.copy_to_book())
         self.move_btn.clicked.connect(lambda *_: self.move_selected())
         self.montage_btn.clicked.connect(lambda *_: self.open_montage())
@@ -675,7 +682,7 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
         if mark:
             lines.append(mark)
         if m.path in self.book_sources:
-            lines.append("<span style='color:#4c9aff'>In the current photo book</span>")
+            lines.append(f"<span style='color:#4c9aff'>{escape_html(self._book_state(m.path))}</span>")
         who = self.people_line(m.path)
         if who:
             lines.append(f"👤 {escape_html(who)}")
@@ -771,6 +778,9 @@ class PhotosWidget(ScanMixin, MarksMixin, FilesMixin, ToolsMixin, ViewerMixin, A
 
     def shutdown(self) -> None:
         self._house_timer.stop()
+        self._drive_timer.stop()
+        if self._drive_searcher is not None:
+            self._drive_searcher.shutdown(wait=False, cancel_futures=True)
         self._bg_timer.stop()
         self.release_videos()
         self._stop_scan()

@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Dict, List
+from concurrent.futures import Future, ThreadPoolExecutor
+from itertools import islice
+from typing import Dict, List, Optional
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QWidget
 
-from . import offline
+from . import moves, offline
 from .meta import PhotoMeta
 from .previews import Analysis, PreviewMaker, preview_jobs
 
@@ -22,6 +24,8 @@ log = logging.getLogger("hearth.photos")
 
 DRIVE_CHECK_MS = 3000   # how often to look for the drive; checking a folder costs nothing
 PREVIEW_COUNTS_KEY = "preview_counts"   # setting: folder -> [photos with a saved preview, all]
+DRIVE_SEARCH_EVERY = 3  # look on other drive letters every third check: it can wake a sleeping disk
+KNOWN_FILES_TO_CHECK = 3    # photos that must be on a drive before it's taken to be the library's
 
 
 class OfflineMixin:
@@ -142,7 +146,8 @@ class OfflineMixin:
         self._update_drive_bar()
 
     def _check_drive(self) -> None:
-        """Every few seconds: notice the drive being unplugged or plugged back in."""
+        """Every few seconds: notice the drive being unplugged or plugged back in, under
+        its old letter or a new one."""
         if not self.root:
             return
         try:
@@ -151,8 +156,44 @@ class OfflineMixin:
                 self._drive_back()
             elif not self.is_offline and not reachable:
                 self._drive_gone()
+            elif self.is_offline:
+                self._search_other_letters()
         except Exception:
             log.exception("Checking the drive for %s failed", self.root)
+
+    # ================================================================ a new drive letter
+    def _search_other_letters(self) -> None:
+        """While the drive is away, look for it under another letter now and then. The
+        looking happens on a worker, as a sleeping disk can take a few seconds to answer."""
+        search: Optional[Future] = self._drive_search
+        if search is not None:
+            if not search.done():
+                return
+            self._drive_search = None
+            folder, found = search.result()
+            if found and folder == self.root and self.is_offline:
+                self._drive_moved(found)
+            return
+        self._drive_search_ticks += 1
+        if self._drive_search_ticks % DRIVE_SEARCH_EVERY:
+            return
+        known = list(islice(self._cached, KNOWN_FILES_TO_CHECK))
+        if not known:
+            return      # with nothing to recognise it by, any folder of that name would do
+        if self._drive_searcher is None:
+            self._drive_searcher = ThreadPoolExecutor(1, thread_name_prefix="drive-search")
+        self._drive_search = self._drive_searcher.submit(find_library_elsewhere, self.root, known)
+
+    def _drive_moved(self, new_root: str) -> None:
+        """The library's drive came back under a different letter: open it there. The scan
+        then recognises the photos as moved, so marks, photo books and people come along."""
+        old_root = self.root
+        log.info("Library %s found at %s (new drive letter)", old_root, new_root)
+        recent = [new_root if p == old_root else p for p in self.settings.get("recent", [])]
+        self.settings.set("recent", recent)
+        self.open_folder(new_root)
+        self._load_books()          # a photo book on the same drive moved with it
+        self.ctx.set_status(offline.drive_moved_message(old_root, new_root))
 
     def _drive_gone(self) -> None:
         """The drive was unplugged while its photos were open: carry on from what's saved."""
@@ -178,15 +219,22 @@ class OfflineMixin:
     def _update_drive_bar(self) -> None:
         """Show the bar while the drive is unplugged, or while photos wait to be collected."""
         try:
+            waiting = self.catalog.collection_waiting()
             if self.is_offline:
                 gap = offline.without_preview(self.settings.get(PREVIEW_COUNTS_KEY, {}) or {}, self.root)
-                self.drive_bar_label.setText(offline.offline_banner(self.root, len(self.items), gap))
+                text = offline.offline_banner(self.root, len(self.items), gap)
+                count = sum(len(v) for v in waiting.values())
+                if count:
+                    text += " " + offline.waiting_banner(count)
+                self.drive_bar_label.setText(text)
                 self.collect_btn.setVisible(False)
                 self.drive_bar.setVisible(True)
                 return
-            ready, _still = offline.ready_to_collect(self.catalog.collection_waiting())
+            ready, _still = offline.ready_to_collect(waiting)
             count = sum(len(v) for v in ready.values())
             parts = [offline.waiting_banner(count)] if count else []
+            parts += [offline.book_missing_banner(book, n)
+                      for book, n in offline.missing_books(waiting).items()]
             if self._preview_progress is not None:
                 parts.append(offline.previews_banner(*self._preview_progress))
             self.drive_bar_label.setText("\n".join(parts))
@@ -194,3 +242,14 @@ class OfflineMixin:
             self.drive_bar.setVisible(bool(parts))
         except Exception:
             log.exception("Updating the drive bar failed")
+
+
+def find_library_elsewhere(folder: str, known_files: List[str]) -> tuple:
+    """On a worker: the folder under another drive letter, if the drive came back as one.
+    Returns (folder, where it is now or None)."""
+    try:
+        return folder, moves.find_moved_folder(folder, known_files,
+                                               letters=moves.drive_letters_in_use())
+    except Exception:
+        log.exception("Looking for %s on other drives failed", folder)
+        return folder, None

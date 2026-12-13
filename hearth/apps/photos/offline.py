@@ -8,7 +8,7 @@ photo itself - full-size viewing, rotating, copying - waits until the drive is b
 from __future__ import annotations
 
 import os
-from typing import Callable, Dict, Iterable, List, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 
 def is_reachable(folder: str) -> bool:
@@ -63,6 +63,82 @@ def without_preview(counts: Dict[str, list], folder: str) -> int:
     `counts` is folder -> [photos with a preview, photos in all], as saved in settings."""
     have, total = (counts.get(folder) or [0, 0])[:2]
     return max(0, int(total) - int(have))
+
+
+def drive_moved_message(old_folder: str, new_folder: str) -> str:
+    """What to say when a library's drive came back under another letter."""
+    return (f"Found your photos on drive {drive_of(new_folder)} (they were on "
+            f"{drive_of(old_folder)}): your marks, photo books and people come with them.")
+
+
+def book_missing_banner(book: str, count: int) -> str:
+    """The words on the bar when photos wait for a photo book whose folder has gone."""
+    noun = "photo is" if count == 1 else "photos are"
+    return (f"{count:,} {noun} waiting for the photo book '{os.path.basename(book) or book}', but "
+            f"its folder can't be found ({book}). If you moved or renamed it, choose "
+            "Photo book: New ▾ → Find this book's folder….")
+
+
+def is_folder_gone(folder: str) -> bool:
+    """True when a folder's drive is plugged in but the folder isn't there: it was moved,
+    renamed or deleted (rather than its drive being unplugged)."""
+    if not folder or os.path.isdir(folder):
+        return False
+    if os.path.splitdrive(folder)[0]:
+        return is_drive_present(folder)
+    # without drive letters: an unplugged drive takes the folder above with it
+    # (/Volumes/USB, /media/me/USB), while a moved or deleted folder leaves it behind
+    parent = os.path.dirname(os.path.normpath(folder))
+    return parent != folder and os.path.isdir(parent)
+
+
+def missing_books(waiting: Dict[str, List[str]],
+                  is_gone: Callable[[str], bool] = is_folder_gone,
+                  exists: Callable[[str], bool] = os.path.exists) -> Dict[str, int]:
+    """Photo books whose folder has gone although photos waiting for them are here:
+    book folder -> how many of those photos."""
+    out: Dict[str, int] = {}
+    for book, sources in waiting.items():
+        if is_gone(book):
+            here = sum(1 for s in sources if exists(s))
+            if here:
+                out[book] = here
+    return out
+
+
+def book_state_line(book: str, dest: Optional[str], is_photo_reachable: bool,
+                    is_book_gone: bool) -> str:
+    """For the details panel: whether a photo is in the current photo book, and if it's
+    only waiting, why. Empty when it isn't in the book."""
+    if dest is None:
+        return ""
+    name = os.path.basename(book) or book
+    if dest:
+        return f"In the photo book '{name}' - copied at full size as {os.path.basename(dest)}"
+    if is_book_gone:
+        return (f"Waiting for the photo book '{name}', but its folder can't be found - "
+                "choose New ▾ → Find this book's folder…")
+    if not is_photo_reachable:
+        return f"Waiting for the photo book '{name}': copied at full size when the drive is back"
+    return f"Waiting for the photo book '{name}': press Collect now to copy it"
+
+
+def already_in_book_message(book: str, count: int, is_waiting: bool) -> str:
+    """What to say when C is pressed on photos that are already in the photo book."""
+    name = os.path.basename(book) or book
+    what = "That photo is" if count == 1 else f"All {count:,} photos are"
+    if is_waiting:
+        return (f"{what} already in '{name}', waiting to be copied at full size when the "
+                "drive is plugged in.")
+    return f"{what} already copied into '{name}' at full size."
+
+
+def book_gone_message(book: str) -> str:
+    """What to say when the current photo book's folder has gone."""
+    return (f"The folder for the photo book '{os.path.basename(book) or book}' can't be "
+            f"found:\n{book}\n\nIf you moved or renamed it, choose New ▾ → Find this "
+            "book's folder… and pick where it is now - the photos in it and waiting for it "
+            "come along. Or make a new photo book.")
 
 
 def waiting_banner(count: int) -> str:

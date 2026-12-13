@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import ntpath
 import os
-from typing import Callable, Dict, Iterable, List, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 Move = Tuple[str, str]          # (old path, new path)
 
@@ -104,3 +104,48 @@ def is_under(path: str, folders: Iterable[str]) -> bool:
         if norm == top or norm.startswith(top.rstrip("\\/") + os.sep):
             return True
     return False
+
+
+DRIVE_LETTERS = "CDEFGHIJKLMNOPQRSTUVWXYZ"
+_DRIVE_REMOTE = 4       # GetDriveTypeW's answer for a network drive
+
+
+def drive_letters_in_use() -> str:
+    """The letters of the drives plugged in now (Windows), leaving out network drives: a
+    disconnected one can take many seconds to answer, and they don't change letter. On
+    other systems, every letter (there, paths have no drive letter anyway)."""
+    if os.name != "nt":
+        return DRIVE_LETTERS
+    import ctypes   # Windows only; asking which drives exist reads nothing from them
+    kernel = ctypes.windll.kernel32
+    mask = kernel.GetLogicalDrives()
+    return "".join(letter for i, letter in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+                   if letter in DRIVE_LETTERS and mask & (1 << i)
+                   and kernel.GetDriveTypeW(f"{letter}:\\") != _DRIVE_REMOTE)
+
+
+def on_drive(path: str, letter: str) -> str:
+    """The same path on another drive letter."""
+    _drive, rest = _split_drive(path)
+    return f"{letter}:{rest}"
+
+
+def find_moved_folder(folder: str, known_files: Iterable[str] = (),
+                      is_folder: Callable[[str], bool] = os.path.isdir,
+                      is_file: Callable[[str], bool] = os.path.isfile,
+                      letters: str = DRIVE_LETTERS) -> Optional[str]:
+    """Where a folder is now if its drive came back under another letter (Windows gives a
+    USB drive a different letter when another device has taken its usual one).
+
+    It's the same path on another drive, provided the files Hearth knew there
+    (`known_files`, a few are enough) are there too - so an unrelated C:\\Photos can't be
+    mistaken for F:\\Photos. Only when exactly one drive fits. None otherwise, for
+    paths without a drive letter, and for a whole drive (F:\\) with no known files."""
+    drive, rest = _split_drive(folder)
+    samples = list(known_files)
+    if len(drive) != 2 or drive[1] != ":" or not (rest.strip("\\/") or samples):
+        return None
+    found = [on_drive(folder, letter) for letter in letters
+             if letter != drive[0].upper() and is_folder(on_drive(folder, letter))
+             and all(is_file(on_drive(f, letter)) for f in samples)]
+    return found[0] if len(found) == 1 else None

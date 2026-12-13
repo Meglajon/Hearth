@@ -77,18 +77,39 @@ def _unplugged_steps(photos, lib, marked, check, pump, wait_for, shot, window) -
 
 
 def _new_letter_steps(photos, lib, marked, check, pump, wait_for, shot, window) -> None:
-    """The drive comes back under another name, then goes back to its old one."""
+    """The drive is unplugged, a photo is added to the photo book, and the drive comes back
+    under another name: Hearth should find it by itself, with the marks and the waiting
+    photo. Then it goes back to its old name."""
+    from .apps.photos import view_offline
     other = lib + " E"
+    real_search = view_offline.find_library_elsewhere
+    # there are no drive letters here, so stand in for looking on the other letters
+    view_offline.find_library_elsewhere = lambda folder, known: (
+        folder, other if folder == lib and os.path.isdir(other) else None)
     os.rename(lib, other)
     try:
-        photos.open_folder(other)
+        photos._check_drive()
+        pump(0.3)
+        pick = next(m for m in photos.model.items if m.path not in photos.book_sources
+                    and m.kind == "image")
+        photos.copy_to_book([pick])
+        found = wait_for(lambda: photos._check_drive() or photos.root == other, 20)
+        check("new drive letter: Hearth finds the drive by itself", found, photos.root)
         _wait_for_scan(photos, wait_for, pump)
         moved = os.path.join(other, os.path.relpath(marked.path, lib))
         in_book = sum(1 for p in photos.book_sources if p.startswith(other + os.sep))
         check("new drive letter: marks and photo books come too",
-              photos.items.get(moved) is not None and photos.items[moved].flag == 1 and in_book >= 2,
+              photos.items.get(moved) is not None and photos.items[moved].flag == 1 and in_book >= 3,
               f"{in_book} photo-book photos found at the new place")
+        waiting = os.path.join(other, os.path.relpath(pick.path, lib))
+        state = photos._book_state(waiting)
+        check("new drive letter: details say the photo is waiting", "Collect now" in state, state)
+        check("new drive letter: the waiting photo is collected", photos.collect_waiting() == 1,
+              photos.drive_bar_label.text())
+        state = photos._book_state(waiting)
+        check("details say the photo was copied at full size", "copied at full size" in state, state)
     finally:
+        view_offline.find_library_elsewhere = real_search
         os.rename(other, lib)
     photos.open_folder(lib)
     _wait_for_scan(photos, wait_for, pump)

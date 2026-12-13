@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+from itertools import islice
 from typing import List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QUrl
@@ -15,10 +16,12 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
 from ...core.paths import pictures_dir
 from ...core.progress import run_chunked
-from . import offline, ops
+from . import moves, offline, ops
 from .meta import PhotoMeta
 
 log = logging.getLogger("hearth.photos")
+
+KNOWN_COPIES_TO_CHECK = 3   # copies that must be in a folder before it's taken to be the book's
 
 
 class BooksMixin:
@@ -26,17 +29,17 @@ class BooksMixin:
 
     # ================================================================ choosing a book
     def _load_books(self) -> None:
-        # a book on a drive that's unplugged stays on the list; one whose folder was
-        # deleted (its drive is there but the folder isn't) is dropped
+        self._relink_books()
+        # a book on a drive that's unplugged stays on the list, and so does one whose
+        # folder has gone while photos still wait for it (so they aren't forgotten); one
+        # whose folder was deleted with nothing waiting is dropped
+        waiting = self.catalog.collection_waiting()
         books = [b for b in self.settings.get("books", [])
-                 if os.path.isdir(b) or not offline.is_drive_present(b)]
+                 if not offline.is_folder_gone(b) or waiting.get(b)]
         self.settings.set("books", books)
         self.book_combo.clear()
         for b in books:
-            name = os.path.basename(b) or b
-            if not os.path.isdir(b):
-                name += " (drive not plugged in)"
-            self.book_combo.addItem(name, b)
+            self.book_combo.addItem(_book_label(b), b)
             self.book_combo.setItemData(self.book_combo.count() - 1, b, Qt.ItemDataRole.ToolTipRole)
         if not books:
             self.book_combo.addItem("(none yet - click New)", "")
@@ -46,6 +49,35 @@ class BooksMixin:
             self.book_combo.setCurrentIndex(idx)
         self._set_book(self.book_combo.currentData() or "")
 
+    def _relink_books(self) -> None:
+        """Photo books whose folder isn't where it was but is on another drive letter
+        (the drive came back as E: instead of F:) are pointed at where they are now."""
+        try:
+            letters = None
+            for book in list(self.settings.get("books", [])):
+                if os.path.isdir(book):
+                    continue
+                letters = letters if letters is not None else moves.drive_letters_in_use()
+                known = list(islice((d for d in self.catalog.collection_dests(book) if d),
+                                    KNOWN_COPIES_TO_CHECK))
+                found = moves.find_moved_folder(book, known, letters=letters)
+                if found:
+                    self._move_book(book, found)
+        except Exception:
+            log.exception("Looking for moved photo-book folders failed")
+
+    def _move_book(self, old: str, new: str) -> None:
+        """A photo book's folder is now somewhere else: its photos, copied and waiting,
+        and the settings that name it follow."""
+        log.info("Photo book %s is now at %s", old, new)
+        self.catalog.rename_collection(old, new)
+        books = [new if b == old else b for b in self.settings.get("books", [])]
+        self.settings.set("books", list(dict.fromkeys(books)))
+        if self.settings.get("book", "") == old:
+            self.settings.set("book", new)
+        if self.book == old:
+            self.book = new
+
     def _book_chosen(self, index: int) -> None:
         self._set_book(self.book_combo.itemData(index) or "")
         if self.filter.uses_book():
@@ -54,13 +86,18 @@ class BooksMixin:
     def _set_book(self, folder: str) -> None:
         self.book = folder
         self.settings.set("book", folder)
-        if folder and os.path.isdir(folder):
-            existing = {os.path.join(folder, n) for n in os.listdir(folder)}
-            self.catalog.collection_remove_missing(folder, existing)
+        self._forget_deleted_copies(folder)
         self.book_sources = self.catalog.collection_sources(folder) if folder else set()
         self.delegate.in_book = self.book_sources
         self.grid.viewport().update()
         self.book_btn.setToolTip(f"Copies go to: {folder}" if folder else "Create a photo book first")
+
+    def _forget_deleted_copies(self, folder: str) -> None:
+        """Copies deleted from a book's folder in Explorer leave the book, so pressing C
+        copies those photos again."""
+        if folder and os.path.isdir(folder):
+            existing = {os.path.join(folder, n) for n in os.listdir(folder)}
+            self.catalog.collection_remove_missing(folder, existing)
 
     def _add_book(self, folder: str) -> None:
         books = [b for b in self.settings.get("books", []) if b != folder]
@@ -105,6 +142,35 @@ class BooksMixin:
         if folder:
             self._add_book(os.path.normpath(folder))
 
+    def find_book_folder(self, chosen: str = "") -> bool:
+        """For a photo book whose folder was moved or renamed: ask where it is now and
+        point the book there, with its photos. Returns True when it was moved."""
+        if not self.book:
+            return False
+        if os.path.isdir(self.book) and not chosen:
+            QMessageBox.information(self, "Photos", "This photo book's folder is where Hearth "
+                                    f"expects it:\n{self.book}")
+            return False
+        try:
+            folder = chosen or QFileDialog.getExistingDirectory(
+                self, f"Where is the photo book '{os.path.basename(self.book)}' now?",
+                str(pictures_dir()))
+            if not folder:
+                return False
+            folder = os.path.normpath(folder)
+            if folder != self.book:
+                self._move_book(self.book, folder)
+                self._add_book(folder)
+            self._update_drive_bar()
+            self._update_info()
+            self.ctx.set_status(f"Photo book '{os.path.basename(folder)}' is now at {folder}.")
+            return True
+        except Exception:
+            log.exception("Moving the photo book %s failed", self.book)
+            QMessageBox.warning(self, "Photos", "Couldn't move the photo book to that folder. "
+                                "The details are in hearth.log.")
+            return False
+
     def open_book_folder(self) -> None:
         if self.book and os.path.isdir(self.book):
             QDesktopServices.openUrl(QUrl.fromLocalFile(self.book))
@@ -122,12 +188,20 @@ class BooksMixin:
             return 0
         if not self.book and not self.new_book():
             return 0
+        if not self.is_offline and offline.is_folder_gone(self.book):
+            QMessageBox.warning(self, "Photos", offline.book_gone_message(self.book))
+            return 0
         is_waiting = self.is_offline or not os.path.isdir(self.book)
+        if not is_waiting:
+            self._forget_deleted_copies(self.book)
         # a photo waiting for its drive counts as done only while the drive is away; once
         # it's back, pressing C again copies it now rather than saying "already in it"
         done = self.book_sources if is_waiting else self.catalog.collection_copied(self.book)
         todo = [m for m in metas if m.path not in done]
         skipped = len(metas) - len(todo)
+        if not todo:
+            self.ctx.set_status(offline.already_in_book_message(self.book, skipped, is_waiting))
+            return 0
         if is_waiting:
             count, msg = self._add_waiting(todo)
         else:
@@ -225,7 +299,24 @@ class BooksMixin:
         self._update_drive_bar()
         return copied
 
+    def _book_state(self, path: str) -> str:
+        """For the details panel: whether a photo has been copied into the current photo
+        book or is waiting, and why."""
+        dest = self.catalog.collection_dest(self.book, path)
+        return offline.book_state_line(self.book, dest, not self.is_offline,
+                                       offline.is_folder_gone(self.book))
+
     def _meta_for(self, path: str) -> PhotoMeta:
         """Details of a photo outside the folder being shown, from the catalog if it
         knows it (for naming copies by date), else just its path."""
         return self.catalog.get(path) or PhotoMeta(path=path)
+
+
+def _book_label(book: str) -> str:
+    """How a photo book is listed: its name, and why it can't be used right now."""
+    name = os.path.basename(book) or book
+    if os.path.isdir(book):
+        return name
+    if offline.is_folder_gone(book):
+        return name + " (folder not found)"
+    return name + " (drive not plugged in)"

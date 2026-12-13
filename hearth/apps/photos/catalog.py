@@ -208,6 +208,25 @@ class Catalog:
             [(collection, s, d) for s, d in pairs])
         self.db.commit()
 
+    def collection_dest(self, collection: str, src: str) -> Optional[str]:
+        """Where a photo's copy is in a photo book: None if it isn't in the book, WAITING
+        ("") if it's waiting to be copied."""
+        row = self.db.execute("SELECT dest FROM collection_items WHERE collection=? AND src=?",
+                              (collection, src)).fetchone()
+        return row[0] if row else None
+
+    def rename_collection(self, old: str, new: str) -> None:
+        """A photo book's folder moved (renamed, or a new drive letter): its photos, copied
+        and waiting, go with it."""
+        rows = self.db.execute("SELECT src, dest FROM collection_items WHERE collection=?",
+                               (old,)).fetchall()
+        moved = [(new, src, dest if dest == WAITING or not dest.startswith(old)
+                  else new + dest[len(old):]) for src, dest in rows]
+        self.db.executemany("INSERT OR REPLACE INTO collection_items(collection, src, dest) "
+                            "VALUES (?,?,?)", moved)
+        self.db.execute("DELETE FROM collection_items WHERE collection=?", (old,))
+        self.db.commit()
+
     def collection_copied(self, collection: str) -> Set[str]:
         """The photos already copied into a photo book (not those still waiting)."""
         cur = self.db.execute("SELECT src FROM collection_items WHERE collection=? AND dest!=?",

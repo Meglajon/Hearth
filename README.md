@@ -169,7 +169,10 @@ unplug the drive and carry on:
   book. They get the blue **B** straight away, but nothing is copied yet.
 * Plug the drive back in. Hearth notices within a few seconds and the blue bar offers
   **Collect now**: press it and the photos you picked are copied into their photo books
-  at full size. (Pressing **C** on them again does the same.)
+  at full size. (Pressing **C** on them again does the same.) If Windows gives the drive
+  a different letter this time (E: instead of F:), Hearth finds it there by itself - the
+  bottom line says *"Found your photos on drive E:"* - and your marks, photo books and
+  people come with it.
 * Anything that needs the photo itself (rotating, straightening, deleting, moving,
   montages, opening in another program, playing videos) asks you to plug the drive in.
 
@@ -278,7 +281,15 @@ never matches a time filter.
 by date taken so they sort in order in photo-book software. A blue **B** badge marks
 photos already in the current book, and **Book → Not in this photo book** hides them.
 Photos added while their drive is unplugged wait until you press **Collect now** (see
-*Browsing without the drive plugged in*).
+*Browsing without the drive plugged in*). Copies are always the full-size original,
+never the preview.
+
+The details panel says where a photo stands: *copied at full size as …*, or *waiting*
+and what it's waiting for. If you move or rename a photo book's folder, the book is
+listed as *(folder not found)* and **C** says so; choose **New ▾ → Find this book's
+folder…** and pick where it is now, and the photos in it and waiting for it come along.
+(A book on a drive that came back under a new letter is found by itself.) Copies you
+delete from the book's folder in Explorer are copied again next time you press **C**.
 
 ### Also in Tools ▾
 
