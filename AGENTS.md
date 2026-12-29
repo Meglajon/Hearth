@@ -15,7 +15,8 @@ no uploads, no servers.
 hearth/
   app.py, __main__.py   the shell: window, sidebar, logging, start-up
   core/                 SHARED code used by more than one tool (settings, paths, theme,
-                        the SubApp contract, stall watch, wheel guard)
+                        the SubApp contract, stall watch, wheel guard, background
+                        jobs, shortcuts, updates)
   apps/<tool>/          one folder per tool; nothing outside it imports from it
     __init__.py         defines APP (a SubApp subclass); Qt imported lazily
     <logic>.py          the tool's rules and data work - NO Qt imports, unit-tested

@@ -15,6 +15,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton, QToolButton, QWidget
 
+from ...core.job import Job
 from ...core.layout import flow_bar
 from ...core.text import escape_html
 from . import smtp_client
@@ -23,10 +24,9 @@ from .compose import (ComposeError, Draft, bcc_addresses, build_message, contact
                       reply_draft, with_signature)
 from .compose_window import ComposeWindow
 from .drafts import DraftStore
-from .imap_client import INBOX, SENT
+from .imap_client import INBOX, SENT, MailError
 from .mailbox import BODY, CHANGE, RAW, MailboxWorker
 from .reading import parse_original
-from .widgets import Job
 
 log = logging.getLogger("hearth.mail")
 
@@ -371,7 +371,7 @@ class ClientMixin:
             smtp_client.send_message(address, password, message, bcc)
             return draft.id
 
-        job = Job(work, self)
+        job = Job(work, self, worded_for_user=(MailError,))
         job.finished_ok.connect(self._sent)
         job.failed.connect(lambda text, draft_id=draft.id: self._send_failed(draft_id, text))
         self.sending[draft.id] = job

@@ -1,18 +1,13 @@
-"""Pieces of the Mail screen: the background job runner, the table model, and the
+"""Pieces of the Mail screen: the table model, and the
 account and category-rules dialogs."""
 from __future__ import annotations
 
-import logging
 from typing import List, Optional
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QThread, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QVBoxLayout)
-
-from .imap_client import MailError
-
-log = logging.getLogger("hearth.mail")
 
 
 def money(value: Optional[float]) -> str:
@@ -37,31 +32,6 @@ An app password lets Hearth read your mail and send the emails you write, withou
 your real Google password. Hearth only changes your mailbox when you ask it to (marking read,
 starring, archiving, or moving an email to Gmail's Bin), and never deletes anything for good.
 You can cancel the app password at any time from the same Google page."""
-
-
-# ------------------------------------------------------------------ background job
-
-class Job(QThread):
-    """Runs one function off the GUI thread. The function gets this job to report through."""
-
-    progress = Signal(str, int, int)
-    partial = Signal(str, object)
-    finished_ok = Signal(object)
-    failed = Signal(str)
-
-    def __init__(self, fn, parent=None):
-        super().__init__(parent)
-        self.fn = fn
-        self.stop_requested = False
-
-    def run(self) -> None:
-        try:
-            self.finished_ok.emit(self.fn(self))
-        except MailError as e:
-            self.failed.emit(str(e))
-        except Exception as e:
-            log.exception("Mail job failed")
-            self.failed.emit(f"Something went wrong: {e}")
 
 
 # ------------------------------------------------------------------ table models

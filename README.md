@@ -43,6 +43,18 @@ Hearth's logo is a round, ember-coloured badge with a fireplace. If the Desktop 
 still shows the old square one after updating, Windows is showing a saved copy: it
 catches up after a restart.
 
+## Updating
+
+Hearth looks for a new version on GitHub when it opens and every few hours. When there is
+one, the button at the bottom of the sidebar turns blue: **Update to 1.13.0**. Click it to
+see what's new, then **Update now**. Hearth fetches it, restarts, and leaves your settings,
+photos, mail and parts library alone. **Check for updates** looks straight away.
+
+* It works with a copy from GitHub Desktop or from **Download ZIP**.
+* If Hearth's own files have been changed on this computer it stops and says so, rather
+  than overwriting them.
+* Checking only reads Hearth's public GitHub page. Nothing about this computer is sent.
+
 ## Photos
 
 ### Clearing out work photos

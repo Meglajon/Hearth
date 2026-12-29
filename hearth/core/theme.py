@@ -28,6 +28,9 @@ QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {BORDER}; pad
 #appHead {{ background: {PANEL}; }}
 #appVersion {{ color: {MUTED}; padding: 0 14px 10px 14px; background: {PANEL}; font-size: 11px; }}
 
+#updateButton {{ margin: 8px; padding: 7px 6px; }}
+#updateButton[ready="true"] {{ background: {ACCENT}; color: #0b1420; border-color: {ACCENT}; font-weight: 600; }}
+
 #toolbar, #actionbar {{ background: {PANEL}; }}
 #banner {{ background: #3b3420; border: 1px solid #6b5a22; border-radius: 4px; }}
 #h1 {{ font-size: 22px; font-weight: 600; }}

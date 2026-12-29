@@ -17,12 +17,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QHBoxL
                                QMessageBox, QProgressBar, QPushButton, QSplitter, QTableView,
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
+from ...core.job import Job
 from ...core.paths import documents_dir
 from ...core.text import escape_html
 from . import classify as C
 from .classify import Classifier, Msg
 from .compose import Draft
-from .imap_client import GmailClient, attachments_from_raw, gmail_link, since_date
+from .imap_client import (GmailClient, MailError, attachments_from_raw, gmail_link,
+                          since_date)
 from .rules import load_user_rules
 from .store import LABELS_KNOWN, MailStore
 from .sync import PREVIEW_CATEGORIES, run_sync
@@ -31,7 +33,7 @@ from .reading import text_to_html
 from .view_client import CLIENT_VIEWS, VIEW_DRAFTS, VIEW_INBOX, VIEW_SENT, ClientMixin
 from .view_sorting import (SMART_VIEWS, VIEW_ALL, VIEW_ATTACH, VIEW_BILLS, VIEW_INSURANCE, VIEW_SUBS,
                            SortingMixin)
-from .widgets import ConnectDialog, Job, TableModel, money
+from .widgets import ConnectDialog, TableModel, money
 
 log = logging.getLogger("hearth.mail")
 
@@ -555,7 +557,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         if self._busy():
             self.ctx.set_status("Still working on the previous request…")
             return
-        self.job = Job(fn, self)
+        self.job = Job(fn, self, worded_for_user=(MailError,))
         self.job.progress.connect(self._job_progress)
         self.job.partial.connect(self._job_partial)
         self.job.finished_ok.connect(on_done)

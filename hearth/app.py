@@ -27,6 +27,7 @@ from .core.settings import Settings
 from .core.subapp import SubApp, discover
 from .core import shortcuts, stallwatch, taskbar, wheelguard
 from .core.theme import apply_theme
+from .update_button import UpdateButton
 
 log = logging.getLogger("hearth")
 
@@ -76,6 +77,8 @@ class MainWindow(QMainWindow):
         side_col.addWidget(head)
         side_col.addWidget(version)
         side_col.addWidget(self.sidebar, 1)
+        self.update_button = UpdateButton(settings, self)
+        side_col.addWidget(self.update_button)
 
         self.stack = QStackedWidget()
         row.addWidget(side)
@@ -155,6 +158,7 @@ class MainWindow(QMainWindow):
         box.exec()
 
     def closeEvent(self, event) -> None:
+        self.update_button.stop()
         for app in self.apps:
             try:
                 app.on_close()
@@ -253,6 +257,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     window.show()
     label_taskbar_button(window)
     QTimer.singleShot(SETTLE_MS, lambda: refresh_shortcuts(settings))
+    QTimer.singleShot(SETTLE_MS, window.update_button.check_quietly)
     folder = next((a for a in argv[1:] if not a.startswith("-")), None)
     if folder:
         photos = window.open_app("photos")
