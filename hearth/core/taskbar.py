@@ -17,6 +17,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Callable
 
 log = logging.getLogger("hearth")
 
@@ -26,10 +27,10 @@ LAUNCHER = "Hearth.pyw"         # in Hearth's folder: starts Hearth from whereve
 _VT_LPWSTR = 31                 # PROPVARIANT type: a wide string
 # System.AppUserModel.* property keys: a shared GUID, then the property number
 _APP_MODEL_GUID = "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
-_RELAUNCH_COMMAND, _RELAUNCH_ICON, _RELAUNCH_NAME, _ID = 2, 3, 4, 5
-_IID_PROPERTY_STORE = "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+_RELAUNCH_COMMAND, _RELAUNCH_ICON, _RELAUNCH_NAME, ID_PROPERTY = 2, 3, 4, 5
+IID_PROPERTY_STORE = "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
 # IPropertyStore method slots (after IUnknown's three)
-_RELEASE, _SET_VALUE, _COMMIT = 2, 6, 7
+RELEASE, _SET_VALUE, _COMMIT = 2, 6, 7
 
 
 class _Guid(ctypes.Structure):
@@ -99,7 +100,7 @@ def set_window_details(window_handle: int, command: str, name: str, icon_file: s
         return False
     try:
         return _write_window_properties(window_handle, [
-            (_ID, app_id), (_RELAUNCH_COMMAND, command),
+            (ID_PROPERTY, app_id), (_RELAUNCH_COMMAND, command),
             (_RELAUNCH_NAME, name), (_RELAUNCH_ICON, f"{icon_file},0")])
     except Exception:
         log.exception("Couldn't give the taskbar Hearth's name and icon")
@@ -108,28 +109,38 @@ def set_window_details(window_handle: int, command: str, name: str, icon_file: s
 
 def _write_window_properties(window_handle: int, values: list) -> bool:
     """Write System.AppUserModel properties (number, text) onto a window."""
-    hresult = ctypes.c_long
     store = ctypes.c_void_p()
-    iid = guid(_IID_PROPERTY_STORE)
+    iid = guid(IID_PROPERTY_STORE)
     result = ctypes.windll.shell32.SHGetPropertyStoreForWindow(
         ctypes.c_void_p(window_handle), ctypes.byref(iid), ctypes.byref(store))
     if result != 0 or not store:
         return False
-    methods = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0],
-                          ctypes.POINTER(ctypes.c_void_p))
-    set_value = ctypes.WINFUNCTYPE(hresult, ctypes.c_void_p, ctypes.POINTER(_PropertyKey),
-                                   ctypes.POINTER(_PropVariant))(methods[_SET_VALUE])
-    commit = ctypes.WINFUNCTYPE(hresult, ctypes.c_void_p)(methods[_COMMIT])
-    release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(methods[_RELEASE])
     try:
-        ok = True
-        for number, text in values:
-            key = _PropertyKey(guid(_APP_MODEL_GUID), number)
-            value = _PropVariant(vt=_VT_LPWSTR, text=text)
-            ok = set_value(store, ctypes.byref(key), ctypes.byref(value)) == 0 and ok
-        return commit(store) == 0 and ok
+        return write_properties(store, values)
     finally:
-        release(store)
+        com_method(store, RELEASE)()
+
+
+def com_method(pointer: ctypes.c_void_p, slot: int, *argument_types: type) -> Callable[..., int]:
+    """Method number `slot` of a Windows COM object, ready to call without its first
+    argument (the object itself). Only usable on Windows."""
+    table = ctypes.cast(ctypes.cast(pointer, ctypes.POINTER(ctypes.c_void_p))[0],
+                        ctypes.POINTER(ctypes.c_void_p))
+    method = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argument_types)(table[slot])
+    return lambda *arguments: method(pointer, *arguments)
+
+
+def write_properties(store: ctypes.c_void_p, values: list) -> bool:
+    """Write System.AppUserModel properties (number, text) into a property store: a
+    window's or a shortcut's. Returns True when Windows took them all."""
+    set_value = com_method(store, _SET_VALUE, ctypes.POINTER(_PropertyKey),
+                           ctypes.POINTER(_PropVariant))
+    ok = True
+    for number, text in values:
+        key = _PropertyKey(guid(_APP_MODEL_GUID), number)
+        value = _PropVariant(vt=_VT_LPWSTR, text=text)
+        ok = set_value(ctypes.byref(key), ctypes.byref(value)) == 0 and ok
+    return com_method(store, _COMMIT)() == 0 and ok
 
 
 def hearth_folder() -> str:

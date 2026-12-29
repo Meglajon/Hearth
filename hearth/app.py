@@ -25,10 +25,12 @@ from .core.layout import fit_to_screen
 from .core.paths import data_dir
 from .core.settings import Settings
 from .core.subapp import SubApp, discover
-from .core import stallwatch, taskbar, wheelguard
+from .core import shortcuts, stallwatch, taskbar, wheelguard
 from .core.theme import apply_theme
 
 log = logging.getLogger("hearth")
+
+SETTLE_MS = 3000            # jobs that can wait until the window is up and responsive
 
 
 class MainWindow(QMainWindow):
@@ -231,6 +233,17 @@ def label_taskbar_button(window: QWidget) -> bool:
         return False
 
 
+def refresh_shortcuts(settings: Settings) -> None:
+    """Once per version (or if Hearth's folder moves), put Hearth's app ID and icon into its
+    shortcuts, so that a taskbar pin stays put."""
+    try:
+        done = shortcuts.refresh_in_background(settings.get("shell.shortcuts", ""))
+        if done:
+            settings.set("shell.shortcuts", done)
+    except OSError:
+        log.exception("Couldn't start the shortcut refresh")
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     setup_logging()
@@ -239,6 +252,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     window = MainWindow(settings)
     window.show()
     label_taskbar_button(window)
+    QTimer.singleShot(SETTLE_MS, lambda: refresh_shortcuts(settings))
     folder = next((a for a in argv[1:] if not a.startswith("-")), None)
     if folder:
         photos = window.open_app("photos")

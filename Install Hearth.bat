@@ -240,6 +240,8 @@ if errorlevel 1 (
   >>"%LOG%" echo Shortcut could not be made
   echo        The shortcut couldn't be made - start Hearth with Hearth.bat instead.
 )
+rem The Start menu shortcut, and the mark that lets Hearth's taskbar pin stay put.
+"%VPY%" -m hearth.core.shortcuts >>"%LOG%" 2>&1
 
 >>"%LOG%" echo Setup finished.
 echo.

@@ -34,10 +34,10 @@ it repairs a damaged setup.
 If Hearth doesn't open after installing, double-click **Start Hearth - show errors.bat**:
 it starts Hearth in a window that shows what went wrong.
 
-While Hearth is open it has its own button on the taskbar, with the Hearth icon. To keep
-it there, right-click that button and choose **Pin to taskbar**: the pin starts Hearth.
-(If you pinned it before version 1.10.2, that pin shows Python's icon and only starts
-Python: unpin it and pin Hearth again.)
+To keep Hearth on the taskbar, open it, right-click its button there and choose **Pin to
+taskbar**. If you pinned it before version 1.12.1, open this version once, unpin the old
+one and pin it again: from then on it stays, with Hearth's icon. Hearth puts itself in the
+Start menu too.
 
 Hearth's logo is a round, ember-coloured badge with a fireplace. If the Desktop shortcut
 still shows the old square one after updating, Windows is showing a saved copy: it
