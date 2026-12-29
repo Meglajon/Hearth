@@ -1,0 +1,25 @@
+name: Windows check
+on:
+  push:
+    branches: [windows-check]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest tests -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: |
+          python -m hearth.core.shortcuts
+          Get-Content "$env:APPDATA\Hearth\hearth.log" -Tail 20
+          $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Hearth.lnk")
+          $s | Format-List TargetPath, Arguments, IconLocation, WorkingDirectory
+          (New-Object -ComObject Shell.Application).Namespace("$env:APPDATA\Microsoft\Windows\Start Menu\Programs").ParseName("Hearth.lnk").ExtendedProperty("System.AppUserModel.ID")
