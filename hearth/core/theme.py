@@ -25,6 +25,7 @@ QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {BORDER}; pad
 #sidebar::item:selected {{ background: {RAISED}; border-left: 3px solid {ACCENT}; color: white; }}
 #sidebar::item:hover {{ background: {RAISED}; }}
 #appTitle {{ font-size: 19px; font-weight: 600; background: {PANEL}; }}
+#side {{ background: {PANEL}; }}
 #appHead {{ background: {PANEL}; }}
 #appVersion {{ color: {MUTED}; padding: 0 14px 10px 14px; background: {PANEL}; font-size: 11px; }}
 

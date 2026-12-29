@@ -188,6 +188,10 @@ class ElidedLabel(QLabel):
         super().resizeEvent(event)
         self._show_fitted()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._show_fitted()             # the real width counts only from now on
+
     def _show_fitted(self) -> None:
         width = max(10, self.width() if self.isVisible() else self.sizeHint().width())
         shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideMiddle, width - 4)

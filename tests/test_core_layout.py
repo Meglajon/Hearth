@@ -82,3 +82,16 @@ def test_main_window_fits_a_laptop_screen(app, monkeypatch):
             if w is not None and hasattr(w, "shutdown"):
                 w.shutdown()
         win.close()
+
+
+def test_a_long_label_is_shortened_when_first_shown_in_a_narrow_space(app):
+    box = QtWidgets.QWidget()
+    row = QtWidgets.QHBoxLayout(box)
+    label = ElidedLabel("A program with a really long name indeed")
+    row.addWidget(label)
+    box.setFixedWidth(150)
+    box.show()
+    app.processEvents()
+    assert "…" in label.text()
+    assert label.fontMetrics().horizontalAdvance(label.text()) <= label.width()
+    box.close()

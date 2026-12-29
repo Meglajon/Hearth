@@ -10,6 +10,7 @@ self-contained "sub-app" you can add to over time. It ships with these:
 | **Photos** | Very fast photo and video browser with a timestamp "power filter" for clearing out work photos, plus finding and naming the people in your photos, video playback, duplicate finding and photo-book folders. |
 | **Mail** | A simple Gmail client - read, write, reply, forward, archive - that also sorts email into categories and pulls out your latest insurance documents, subscriptions and regular bills. |
 | **3D printing** | Opens Workbench, which prepares designs for a Tronxy XY-2 Pro printer and fills its SD card, and keeps a library of every part so that it can be printed again. |
+| **My apps** | Opens your other programs, games and web pages from one place. |
 
 Everything runs on this computer. Nothing is uploaded anywhere.
 
@@ -460,6 +461,15 @@ so there is nothing else to install except the free
 * The library is ordinary files in `Documents\Tronxy Workbench\Library`, so it can be
   backed up. Removing a part moves it to a `Removed` folder there.
 * Closing Hearth doesn't close Workbench. Closing Workbench's window does.
+
+## My apps
+
+A card for each of your other apps, with a button to open it.
+
+* **Find my apps** looks in `Documents\GitHub` for programs that can be started, and at your
+  GitHub account for projects with a web page. Tick the ones you want.
+* **Add a program…** and **Add a web page…** add anything else.
+* The **⋯** menu renames a card or takes it off the list. That never touches the app itself.
 
 ## Adding your own tool
 

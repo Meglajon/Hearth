@@ -35,6 +35,7 @@ TOOL_COLOURS: Dict[str, Tuple[Colour, Colour]] = {
     "photos": ((92, 182, 255), (28, 112, 214)),
     "mail": ((160, 128, 255), (98, 64, 214)),
     "printing": ((72, 214, 170), (12, 140, 112)),
+    "myapps": ((255, 128, 160), (214, 40, 96)),
 }
 
 
@@ -215,8 +216,20 @@ def _printer(draw: ImageDraw.ImageDraw, big: int) -> None:
     draw.rectangle([big * 0.36, big * 0.55, big * 0.64, big * 0.75], fill=255)
 
 
+def _tiles(draw: ImageDraw.ImageDraw, big: int) -> None:
+    """Four rounded tiles, the last one a plus: a set of apps that more can be added to."""
+    size, radius = big * 0.26, int(big * 0.05)
+    for left, top in ((0.21, 0.21), (0.53, 0.21), (0.21, 0.53)):
+        draw.rounded_rectangle([big * left, big * top, big * left + size, big * top + size],
+                               radius=radius, fill=255)
+    middle, arm, half = big * 0.66, big * 0.12, big * 0.033
+    draw.rectangle([middle - arm, middle - half, middle + arm, middle + half], fill=255)
+    draw.rectangle([middle - half, middle - arm, middle + half, middle + arm], fill=255)
+
+
 GLYPHS: Dict[str, Callable[[ImageDraw.ImageDraw, int], None]] = {
     "home": _house, "photos": _photo, "mail": _envelope, "printing": _printer,
+    "myapps": _tiles,
 }
 
 

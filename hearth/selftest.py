@@ -174,7 +174,7 @@ def _run(work: str, out: str) -> int:
     check("window is called Hearth and has its icon", window.windowTitle() == "Hearth"
           and not app.windowIcon().isNull(), window.windowTitle())
     ids = [a.id for a in window.apps]
-    check("tools discovered", ids == ["home", "photos", "mail", "printing"], str(ids))
+    check("tools discovered", ids == ["home", "photos", "mail", "printing", "myapps"], str(ids))
     check("no tool failed to load", not window.load_errors,
           "\n".join(t for _, t in window.load_errors))
     shot(window, "1_home.png")

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QPlainTextEdit, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -47,7 +47,8 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
 
-        side = QWidget()
+        side = QFrame()
+        side.setObjectName("side")
         side.setFixedWidth(160)
         side_col = QVBoxLayout(side)
         side_col.setContentsMargins(0, 0, 0, 0)
