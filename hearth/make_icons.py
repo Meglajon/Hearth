@@ -34,6 +34,7 @@ TOOL_COLOURS: Dict[str, Tuple[Colour, Colour]] = {
     "home": ((255, 168, 76), (232, 89, 12)),
     "photos": ((92, 182, 255), (28, 112, 214)),
     "mail": ((160, 128, 255), (98, 64, 214)),
+    "printing": ((72, 214, 170), (12, 140, 112)),
 }
 
 
@@ -202,8 +203,20 @@ def _envelope(draw: ImageDraw.ImageDraw, big: int) -> None:
                (right - big * 0.03, top + big * 0.04)], fill=0, width=line, joint="curve")
 
 
+def _printer(draw: ImageDraw.ImageDraw, big: int) -> None:
+    """A 3D printer: its frame, the nozzle on its bar, and a part standing on the plate."""
+    left, top, right, bottom = big * 0.18, big * 0.18, big * 0.82, big * 0.82
+    draw.rounded_rectangle([left, top, right, bottom], radius=int(big * 0.05), fill=255)
+    bar = big * 0.06
+    draw.rectangle([left + bar, top + bar, right - bar, bottom - big * 0.09], fill=0)
+    draw.rectangle([left, big * 0.33, right, big * 0.38], fill=255)
+    draw.rectangle([big * 0.43, big * 0.29, big * 0.57, big * 0.43], fill=255)
+    draw.polygon([(big * 0.43, big * 0.42), (big * 0.57, big * 0.42), (big * 0.50, big * 0.51)], fill=255)
+    draw.rectangle([big * 0.36, big * 0.55, big * 0.64, big * 0.75], fill=255)
+
+
 GLYPHS: Dict[str, Callable[[ImageDraw.ImageDraw, int], None]] = {
-    "home": _house, "photos": _photo, "mail": _envelope,
+    "home": _house, "photos": _photo, "mail": _envelope, "printing": _printer,
 }
 
 

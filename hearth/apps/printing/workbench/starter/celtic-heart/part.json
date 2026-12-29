@@ -1,0 +1,49 @@
+{
+  "id": "celtic-heart",
+  "name": "Celtic heart",
+  "mark": "ce65cf4e698a6f74",
+  "created": "2026-12-29T16:55:00",
+  "notes": "The first print. Tronxy black PLA. Came out well.",
+  "source": "",
+  "model": true,
+  "versions": [
+    {
+      "v": 1,
+      "settings": {
+        "material": "PLA",
+        "quality": "standard",
+        "pace": "careful",
+        "strength": "normal",
+        "supports": "none",
+        "brim": false,
+        "nozzle_shift": 0
+      },
+      "placement": {
+        "quat": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": 100,
+        "copies": 1
+      },
+      "gcode": "v1.gcode",
+      "prints": [
+        {
+          "when": "2026-12-29T16:55:00",
+          "how": "self-starting"
+        }
+      ],
+      "result": "good",
+      "facts": {
+        "time": "1h 11m 20s",
+        "grams": "9.19",
+        "height": 3.84,
+        "layers": 18,
+        "cost": "0.17"
+      }
+    }
+  ],
+  "updated": "2026-12-29T18:15:00"
+}

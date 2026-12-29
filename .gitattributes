@@ -6,3 +6,8 @@
 
 # the face-finding models are binary files
 *.onnx binary
+
+# files other people made, or that are sent to the printer: kept exactly as they are
+*.gcode binary
+*.stl binary
+hearth/apps/printing/workbench/** -text

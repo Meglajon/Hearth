@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="workbench-token" content="__TOKEN__">
+<title>Tronxy Workbench</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2316191d'/%3E%3Cpath d='M7 25h18M9 7h14v6H9zM16 13v5' stroke='%23d0a35c' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{"imports":{"three":"/lib/three.module.min.js"}}</script>
+</head>
+<body>
+<nav class="rail" aria-label="Pages">
+  <div class="brand">Tronxy<br>Workbench</div>
+  <button data-page="print" class="on">Print</button>
+  <button data-page="library">Library</button>
+  <button data-page="control">Control</button>
+  <button data-page="manual">Manual</button>
+  <button data-page="settings">Settings</button>
+  <div class="rail-foot">
+    <div id="railState" class="rail-state">Printer not connected</div>
+    <button id="railStop" class="stop" hidden>Emergency stop</button>
+  </div>
+</nav>
+
+<main>
+<section id="page-print" class="page print">
+  <aside class="col designs">
+    <label class="drop" id="drop"><input type="file" id="file" accept=".stl,.3mf,.obj,.step,.stp,.amf,.zip,.gcode,.gco">
+      <b>Open a design</b><span>Drop a Thingiverse download here, or click. Takes ZIP, STL, 3MF, OBJ, STEP or ready-made G-code.</span></label>
+    <h2>Your designs</h2>
+    <ul id="designList" class="list"></ul>
+    <h2>Test pieces and hearts</h2>
+    <ul class="list" id="testList">
+      <li><button data-test="first-layer">First-layer test<small>Print this first. 5 thin squares.</small></button></li>
+      <li><button data-test="cube">20 mm cube<small>Check size and squareness.</small></button></li>
+      <li><button data-test="steps">Step block<small>5, 10 and 15 mm heights.</small></button></li>
+      <li><button data-test="heart">Heart<small>40 mm. A quick first print.</small></button></li>
+      <li><button data-test="celtic">Celtic knot heart<small>66 mm, about 1 hour 10.</small></button></li>
+    </ul>
+  </aside>
+
+  <div class="stage">
+    <div id="notice" class="notice" hidden></div>
+    <div id="view" class="view"></div>
+    <div id="viewEmpty" class="view-empty">Pick a design or a test piece to put it on the plate.</div>
+    <div id="placeBar" class="bar" hidden>
+      <button id="layFlat" title="Then click the side that should sit on the plate">Lay on a side</button>
+      <span class="grp"><span>Turn</span><button data-rot="x">X</button><button data-rot="y">Y</button><button data-rot="z">Z</button></span>
+      <label>Size <input id="scale" type="number" min="1" max="5000" step="1" value="100"> %</label>
+      <label>Copies <input id="copies" type="number" min="1" max="50" value="1"></label>
+      <button id="resetPlace">Reset</button>
+      <output id="dims"></output>
+    </div>
+    <div id="layerBar" class="bar" hidden>
+      <label class="grow">Layer <input id="layer" type="range" min="1" max="1" value="1"></label>
+      <output id="layerOut"></output>
+      <div class="legend" id="legend"></div>
+    </div>
+  </div>
+
+  <aside class="col settings">
+    <div id="setupPane">
+      <h1 id="designName">No design yet</h1>
+      <fieldset><legend>Material</legend><div class="seg" id="material"></div><p class="hint" id="matNote"></p></fieldset>
+      <fieldset><legend>Layers</legend><div class="seg" id="quality"></div></fieldset>
+      <fieldset><legend>Speed</legend><div class="seg" id="pace"></div><p class="hint" id="paceNote"></p></fieldset>
+      <fieldset><legend>Strength</legend><div class="seg" id="strength"></div><p class="hint" id="strNote"></p></fieldset>
+      <fieldset><legend>Supports</legend><div class="seg" id="supports">
+        <button data-v="none" class="on">None</button><button data-v="plate">From plate</button><button data-v="all">Everywhere</button></div>
+        <p class="hint">Needed where a part overhangs more than 45° with nothing under it.</p></fieldset>
+      <label class="check"><input type="checkbox" id="brim"> Add a brim <small>A thin skirt that helps tall or narrow parts stick.</small></label>
+      <label class="row">Nozzle adjustment <span><input type="number" id="shift" min="-20" max="20" step="5" value="0"> °C</span></label>
+      <button id="slice" class="primary" disabled>Prepare print</button>
+      <p id="sliceMsg" class="msg" role="status"></p>
+    </div>
+    <div id="resultPane" hidden>
+      <button id="back" class="link">Back to design</button>
+      <h1 id="resName"></h1>
+      <dl class="facts" id="facts"></dl>
+      <p class="hint">Time and filament are estimates. Allow about ±20% on time and ±10% on filament.</p>
+      <h2>Checks</h2>
+      <ul id="checks" class="checks"></ul>
+      <h2>Memory card</h2>
+      <div id="cardBox"></div>
+      <p id="cardMsg" class="msg" role="status"></p>
+      <button id="keepPart" class="wide">Save to library</button>
+      <p id="keepMsg" class="msg" role="status"></p>
+      <button id="openSlicer" class="link">Open in PrusaSlicer for finer settings</button>
+    </div>
+  </aside>
+</section>
+
+<section id="page-library" class="page library" hidden>
+  <header class="head"><h1>Parts library</h1>
+    <div class="conn"><input id="libFind" type="search" placeholder="Find a part" aria-label="Find a part"><button id="libFolder">Open folder</button></div></header>
+  <p class="lead">Everything you put on a card is kept here by itself, with its design, settings and history. Print it again, or open it and change something.</p>
+  <p id="libMsg" class="msg" role="status"></p>
+  <div id="libGrid" class="lib-grid"></div>
+</section>
+
+<section id="page-control" class="page control" hidden>
+  <header class="head"><h1>Control</h1>
+    <div id="connBox" class="conn"></div></header>
+  <p class="lead">Run the printer from here over the USB cable, with or without its touchscreen. Prints still run from the memory card in the printer.</p>
+  <p id="ctlMsg" class="msg" role="status"></p>
+  <details class="panel selfstart" id="selfBox"><summary>No screen and no steady USB? Run the printer from the card</summary>
+    <p class="hint">The printer runs a file called <b>auto0.g</b> by itself if the card is already in when you switch it on. It beeps, waits 10 seconds, then starts. Stay beside it. The switch on the printer is your stop button.</p>
+    <p id="selfCard" class="pos">Put the memory card in the laptop.</p>
+    <div class="btns"><button data-self="test" disabled>1. Movement test (no heat)</button><button data-self="full" disabled>Full self-test (warms up)</button><button data-self="measure" disabled>Measure the plate (no heat)</button><button data-self="load" data-mat="PLA" disabled>2. Change filament to PLA</button><button data-self="load" data-mat="PETG" disabled>2. Change filament to PETG</button><button id="selfPrint">3. Self-starting print (home, level, print)</button><button data-self="remove" disabled>Remove the self-start file</button><button id="selfEject" disabled>Eject</button></div>
+    <p id="selfMsg" class="msg" role="status"></p>
+    <details><summary>What the filament change beeps mean</summary>
+      <p class="hint">The nozzle gets to 230 °C, hot enough to free old PLA or PETG. Keep fingers clear of it.</p>
+      <ol class="steps"><li>1 long beep: hot. Hands off, it backs the old filament out by itself</li><li>2 long beeps: you have 5 minutes. Squeeze the lever, pull the old filament out, push the new one in until clean new plastic comes out, then let go of the lever</li><li>3 long beeps: hands off, it feeds 100 mm by itself</li></ol>
+      <p class="hint">Then one very long beep: finished, heater off.</p></details>
+    <details><summary>What the full self-test beeps mean</summary>
+      <p class="hint">Start with a clear bed and stay beside it. It takes very roughly 5 to 10 minutes. After each part passes, it beeps that many times:</p>
+      <ol class="steps"><li>Homed: motors, end switches and bed sensor</li><li>Travelled the full bed and up and down. Listen for grinding or skipping</li><li>Part fan ran for 10 seconds. Look: only you can tell if it spun</li><li>Bed reached 45 °C</li><li>Nozzle reached 100 °C</li><li>Homed again</li></ol>
+      <p class="hint">Then one long beep: finished, heaters off. If it goes quiet, the part after the last number you heard is the fault. Switch off if it has been quiet for 5 minutes. It does not test the touchscreen, the USB or the filament feed.</p></details>
+    <p class="hint">Take the card out before you next switch the printer on, or it will do the same thing again.</p>
+  </details>
+  <div class="ctl-grid" id="ctlGrid">
+    <div class="panel"><h2>Temperature</h2>
+      <div class="temps">
+        <div class="temp"><span>Nozzle</span><b id="tNozzle">--</b><small id="tNozzleT">off</small>
+          <form data-heat="nozzle"><input type="number" min="0" max="260" value="200" aria-label="Nozzle temperature"><button>Set</button></form></div>
+        <div class="temp"><span>Bed</span><b id="tBed">--</b><small id="tBedT">off</small>
+          <form data-heat="bed"><input type="number" min="0" max="110" value="60" aria-label="Bed temperature"><button>Set</button></form></div>
+      </div>
+      <div class="btns" id="presets"></div>
+      <button id="cool" class="wide">Heaters off</button>
+      <p class="hint" id="heatNote">Heaters also go off by themselves after 30 minutes without a click here, and when you close this window.</p>
+    </div>
+    <div class="panel"><h2>Move</h2>
+      <div class="seg small" id="step"><button data-v="0.1">0.1</button><button data-v="1">1</button><button data-v="10" class="on">10</button><button data-v="50">50 mm</button></div>
+      <div class="pad">
+        <button style="grid-area:yp" data-jog="Y+">Y+</button><button style="grid-area:xm" data-jog="X-">X−</button>
+        <button style="grid-area:h" id="home" class="primary">Home</button><button style="grid-area:xp" data-jog="X+">X+</button>
+        <button style="grid-area:ym" data-jog="Y-">Y−</button>
+        <button style="grid-area:zp" data-jog="Z+">Z up</button><button style="grid-area:zm" data-jog="Z-">Z down</button>
+      </div>
+      <p class="pos" id="pos">Position unknown. Press Home first.</p>
+      <button id="motors" class="wide">Motors off (move by hand)</button>
+    </div>
+    <div class="panel"><h2>Filament and fan</h2>
+      <p class="hint">Needs a hot nozzle, 180 °C or more.</p>
+      <div class="btns"><button data-feed="10">Feed 10 mm</button><button data-feed="50">Feed 50 mm</button><button data-feed="-10">Back 10 mm</button><button data-feed="-50">Back 50 mm</button></div>
+      <h3>Part fan</h3>
+      <div class="btns"><button data-fan="0">Off</button><button data-fan="50">50%</button><button data-fan="100">100%</button></div>
+    </div>
+    <div class="panel"><h2>Print from the card</h2>
+      <div id="jobIdle"><p class="hint">Put the card in the printer, not the laptop.</p>
+        <div class="btns"><button id="readCard">Read the card</button></div><ul class="list" id="cardFiles"></ul></div>
+      <div id="jobRun" hidden><p id="jobName"></p><progress id="jobBar" max="100" value="0"></progress><p class="pos" id="jobPct"></p>
+        <div class="btns"><button id="jobPause">Pause</button><button id="jobStop">Stop print</button></div>
+        <p class="hint">Keep the laptop awake and plugged in. Pause and Stop can wait until heating finishes. In a hurry, use the switch on the printer.</p></div>
+    </div>
+    <div class="panel"><h2>Level the bed</h2>
+      <p class="hint">Set the bed to 60 °C and wait for it. The sensor then visits 16 points and the result is saved.</p>
+      <div class="btns"><button id="level">Level and save</button></div><div id="grid"></div>
+    </div>
+    <div class="panel"><h2>Nozzle height</h2>
+      <ol class="steps"><li>Wipe the nozzle. Lay a sheet of paper on the plate.</li><li><button id="hGo">Go to the middle</button></li><li>Lower with <b>Z down</b>, 1 mm then 0.1 mm steps, until the paper just drags.</li>
+        <li><button id="hSave">Paper drags: save</button></li></ol>
+      <button id="hLower" class="link">Still loose at Z 0? Set it 0.2 mm lower</button><p class="pos" id="hNow"></p>
+    </div>
+    <div class="panel log"><h2>Messages</h2><div id="log" tabindex="0"></div></div>
+  </div>
+</section>
+
+<section id="page-manual" class="page manual" hidden><iframe title="Manual" data-src="/manual.html"></iframe></section>
+
+<section id="page-settings" class="page settings-page" hidden>
+  <h1>Settings</h1>
+  <div class="panel"><h2>PrusaSlicer</h2><p id="slicerState"></p>
+    <div class="btns"><button id="installSlicer" class="primary">Install PrusaSlicer</button><button id="recheck">Check again</button></div>
+    <label class="row wide-in">Installed somewhere unusual? <input id="slicerPath" placeholder="Full path to prusa-slicer-console.exe"></label></div>
+  <div class="panel plate"><div><h2>Print plate</h2>
+    <p class="hint">The printer itself can reach 255 × 255 mm. The plate sets the real limit, so measure it from the nozzle: run <b>Measure the plate</b> from the card (Control page). It holds the nozzle at the exact middle for 5 minutes. Measure level from the nozzle tip to each edge of the flat part.</p>
+    <div class="nums" id="fromNozzle">
+      <label>Nozzle to left edge <span><input id="mL" type="number" min="20" max="200" step="0.5"> mm</span></label>
+      <label>Nozzle to right edge <span><input id="mR" type="number" min="20" max="200" step="0.5"> mm</span></label>
+      <label>Nozzle to front edge <span><input id="mF" type="number" min="20" max="200" step="0.5"> mm</span></label>
+      <label>Nozzle to back edge <span><input id="mB" type="number" min="20" max="200" step="0.5"> mm</span></label></div>
+    <div class="btns"><button id="workOut">Work out the plate</button></div>
+    <p class="hint">That fills in these four, which Workbench uses:</p>
+    <div class="nums">
+      <label>Width (left to right) <span><input id="pw" type="number" step="0.5" min="50" max="255"> mm</span></label>
+      <label>Depth (front to back) <span><input id="pd" type="number" step="0.5" min="50" max="255"> mm</span></label>
+      <label>Gap at left <span><input id="px" type="number" step="0.5" min="0" max="200"> mm</span></label>
+      <label>Gap at front <span><input id="py" type="number" step="0.5" min="0" max="200"> mm</span></label></div>
+    <p id="maxPrint" class="pos"></p></div>
+    <svg id="plateSvg" viewBox="-12 -12 279 279" role="img" aria-label="Plate on the bed, seen from above"></svg></div>
+  <div class="panel"><h2>Costs</h2><label class="row">Filament price <span>£ <input id="price" type="number" min="0" max="1000" step="0.5"> per kg</span></label></div>
+  <div class="btns"><button id="saveSettings" class="primary">Save settings</button></div>
+  <p id="setMsg" class="msg" role="status"></p>
+  <div class="panel"><h2>Your files</h2><p id="homePath" class="hint"></p>
+    <div class="btns"><button data-folder="designs">Open designs folder</button><button data-folder="prints">Open print files folder</button></div></div>
+  <p class="hint">Version __VERSION__. Runs only on this laptop and sends nothing to the internet.</p>
+</section>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -6,3 +6,5 @@ __pycache__/
 selftest_output/
 install_log.txt
 install_pip_log.txt
+# Workbench, if it is started on its own from here
+hearth/apps/printing/*-log.txt

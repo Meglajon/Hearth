@@ -86,6 +86,17 @@ def pythonw_for(executable: str) -> str:
     return executable
 
 
+def console_python_for(executable: str) -> str:
+    """The ordinary Python next to a windowless one, for programs whose messages are read;
+    `executable` itself when there isn't one."""
+    folder, name = os.path.split(executable)
+    if name.lower() == "pythonw.exe":
+        console = os.path.join(folder, "python.exe")
+        if os.path.exists(console):
+            return console
+    return executable
+
+
 def relaunch_command(executable: str, hearth_folder: str) -> str:
     """The command line that starts Hearth again, as Windows stores it for a pin."""
     return f'"{pythonw_for(executable)}" "{os.path.join(hearth_folder, LAUNCHER)}"'

@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tronxy XY-2 Pro manual</title>
+<style>
+:root{--ink:#16191d;--soft:#525b68;--line:#c9ced6;--blue:#1b4f9c;--yellow:#ffd21f}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;font:16px/1.55 Bahnschrift,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:#fff;display:grid;grid-template-columns:236px minmax(0,1fr)}
+nav{position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid var(--line);padding:22px 14px;background:#f3f5f7;font-size:14px}
+nav ol{margin:0;padding:0;list-style:none;display:grid;gap:2px}nav a{display:block;padding:5px 8px;border-radius:5px;color:var(--ink);text-decoration:none}nav a:hover{background:#dfe8f5}
+nav button{font:inherit;margin:14px 8px;padding:7px 12px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer}
+article{padding:30px 40px 80px;max-width:900px}
+h1{font-size:34px;line-height:1.1;margin:0 0 6px;font-weight:600}h2{font-size:25px;line-height:1.2;margin:52px 0 12px;padding-top:14px;border-top:4px solid var(--ink);font-weight:600}h3{font-size:18px;margin:26px 0 6px;font-weight:600}
+p,li{max-width:72ch}li{margin:5px 0}a{color:var(--blue)}.sub{color:var(--soft);margin:0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:15px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f3f5f7;font-weight:600}
+.warn{background:#fff6cf;border:2px solid var(--ink);border-radius:6px;padding:12px 16px;margin:16px 0}.warn p{margin:4px 0}.warn b:first-child{display:block}
+.note{background:#e9f0fa;border-radius:6px;padding:12px 16px;margin:16px 0}.note p{margin:4px 0}
+.machine{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);gap:26px;align-items:start;margin:18px 0}.machine svg{width:100%;border-radius:6px}.machine ol{margin:0;padding-left:26px}
+.tick{list-style:none;padding:0}.tick li{padding-left:30px;position:relative}.tick li::before{content:"";position:absolute;left:0;top:4px;width:15px;height:15px;border:2px solid var(--ink);border-radius:3px}
+code{font-family:Consolas,ui-monospace,monospace;background:#f3f5f7;padding:1px 5px;border-radius:4px;font-size:.92em}
+.src{font-size:14px;color:var(--soft)}
+@media(max-width:860px){body{display:block}nav{position:static;height:auto;border:0}article{padding:20px}.machine{grid-template-columns:1fr}}
+@media print{@page{size:A4;margin:16mm 15mm}body{display:block;font-size:11pt;line-height:1.45}nav{display:none}article{padding:0;max-width:none}h2{margin-top:26px;break-after:avoid}h3{break-after:avoid}tr,.warn,.note,.machine,.tick li{break-inside:avoid}h1{font-size:26pt}h2{font-size:17pt}h3{font-size:13pt}table{font-size:10.5pt}.machine{grid-template-columns:86mm 1fr}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style></head><body>
+<nav aria-label="Contents"><ol>
+<li><a href="#safety">1. Safety</a></li><li><a href="#machine">2. Your machine</a></li><li><a href="#before">3. Before you switch on</a></li><li><a href="#laptop">4. Set up the laptop</a></li>
+<li><a href="#power">5. First power-up</a></li><li><a href="#level">6. Level the bed</a></li><li><a href="#load">7. Load filament</a></li><li><a href="#first">8. First print</a></li>
+<li><a href="#everyday">9. Everyday printing</a></li><li><a href="#card">10. Memory card</a></li><li><a href="#settings">11. Choosing settings</a></li><li><a href="#control">12. Control over USB</a></li>
+<li><a href="#care">13. Looking after it</a></li><li><a href="#faults">14. Fault finder</a></li><li><a href="#advanced">15. Advanced</a></li><li><a href="#spec">16. Specification</a></li><li><a href="#sources">17. Sources</a></li></ol>
+<button onclick="print()">Print or save as PDF</button></nav>
+<article>
+<h1>Tronxy XY-2 Pro manual</h1>
+<p class="sub">Written for your printer, for use with Tronxy Workbench. 29 December 2026.</p>
+<div class="note"><p><b>How sure this is.</b> The figures come from the rating plate, Tronxy's manuals and people who own this printer (section 17). I could not read Tronxy's own XY-2 Pro manual in full, so screen names come from the manual for its close relative, the XY-3 Pro V2. Your screen may word things slightly differently.</p></div>
+
+<h2 id="safety">1. Safety</h2>
+<div class="warn"><b>Clear the bench behind the printer before heating it.</b><p>Keep contact cleaner, other aerosols and the Wash &amp; Cure tub away from the machine. Many aerosols are flammable, and so is the alcohol (IPA) usually used in wash tubs. Let any vapour clear before switching on.</p></div>
+<ul>
+<li>The nozzle can reach 275 °C and the bed 120 °C. Both stay hot long after switching off.</li>
+<li>Stay within reach of a running print, above all for the first few. Fit a smoke alarm nearby.</li>
+<li>The switch on the printer, or the wall socket, is the real emergency stop. The one in Workbench relies on the USB cable.</li>
+<li>Unplug from the mains before opening the base or touching any wiring.</li>
+<li>Keep fingers, hair and sleeves clear of the moving bed. It travels fast and beyond the frame, front and back.</li>
+<li>Print with ventilation. ABS fumes need an enclosure and extraction.</li>
+</ul>
+
+<h2 id="machine">2. Your machine</h2>
+<div class="machine"><svg viewBox="0 0 1389 2080" role="img" aria-label="Your printer with numbered parts"><image href="printer.jpg" onerror="this.closest('svg').remove()" width="1389" height="2080"/><g transform="translate(300 180)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">1</text></g><g transform="translate(430 1090)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">2</text></g><g transform="translate(740 1085)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">3</text></g><g transform="translate(465 1460)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">4</text></g><g transform="translate(90 1588)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">5</text></g><g transform="translate(165 1380)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">6</text></g><g transform="translate(800 1328)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">7</text></g><g transform="translate(740 1610)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">8</text></g><g transform="translate(1195 1805)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">9</text></g><g transform="translate(658 1935)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">10</text></g><g transform="translate(675 1118)"><circle r="34" fill="#ffd21f" stroke="#000" stroke-width="5"/><text text-anchor="middle" dy="13" font-size="38" font-weight="700">11</text></g></svg><ol><li>Spool holder</li><li>Extruder: the motor and gear that push filament</li><li>Feed tube to the print head</li><li>Print head: nozzle, heater and fans</li><li>Second feed tube, not connected to anything I can see</li><li>Flat ribbon cable to the print head side</li><li>X beam: carries the head left and right</li><li>Gold textured plate (Elegoo)</li><li>Touchscreen</li><li>Front end of the bed belt</li><li>Bed motor and belt</li></ol></div>
+<p>The rating plate says XY-2 PRO, 255 × 255 × 260 mm, 1.75 mm filament, 360 W. Its startup screen says <b>XY-2PRO-2E</b>, firmware XY2PRO-2T1-V2.13, which is the two-extruder version. "Titan" is the type of geared extruder, item 2.</p>
+<h3>Two things to know</h3>
+<ul>
+<li><b>It is built for two extruders, and only one is fitted.</b> The print head has two filament inlets (items 3 and 5) feeding one nozzle. This manual treats it as a one-colour printer. If the screen asks, choose extruder 1.</li>
+<li><b>The plate is from an Elegoo printer</b> (item 8). It looks smaller than the bed and sits off-centre. That affects where you can print and how the levelling sensor reads.</li>
+</ul>
+
+<h2 id="before">3. Before you switch on</h2>
+<p>It looks as if the printer has been standing. Work through this list with it <b>unplugged</b>.</p>
+<ul class="tick">
+<li><b>Voltage switch.</b> Find the 110 V / 220 V selector on the power supply and make sure it is on 220 V. On 110 V it will be damaged at UK mains voltage.</li>
+<li><b>Second feed tube.</b> Follow item 5 to its end. If it goes nowhere, leave it out of use, but block that inlet: push in a short offcut of filament until it stops, or melted plastic can creep back up it.</li>
+<li><b>Ribbon cable.</b> Check item 6 is pushed fully home at both ends, not creased, and cannot catch as the head moves up. Its sockets have a small black latch: open it, seat the cable squarely, close it.</li>
+<li><b>Loose plug.</b> The coloured lead with the white plug is probably the missing second extruder's motor cable. Trace it to be sure. If so, tuck it away safely. Only plug or unplug motors with the power off.</li>
+<li><b>Spare screws.</b> There are a few small black screws on top of the wash tub. Check none came from the printer.</li>
+<li><b>Plate.</b> Take the gold plate off. Clean both sides and the bed beneath. It must lie flat and be held firmly, either by a magnetic sheet or by clips. If it slides, it is not safe to print on.</li>
+<li><b>Free movement.</b> By hand, slide the head left and right and the bed front to back. Both should glide without wobble or tight spots.</li>
+<li><b>Wheels.</b> If anything rocks, turn the off-centre nut on the inner wheel a little at a time until the wobble just goes. Too tight wears the wheels.</li>
+<li><b>Belts.</b> They should be snug and spring back when pressed.</li>
+<li><b>Dust.</b> Brush the rails and wheels clean and pull out stray strands of filament. Glass-fibre dust is abrasive, so keep the machine covered if it lives near the workshop.</li>
+<li><b>Mains lead and plug.</b> No damage, and firmly seated.</li>
+</ul>
+
+<h2 id="laptop">4. Set up the laptop</h2>
+<ol>
+<li>Right-click <b>Tronxy-Workbench.zip</b> and choose <b>Extract All</b>. Put the folder somewhere permanent, such as Documents.</li>
+<li>Open the folder and double-click <b>Start Workbench</b>. If Windows says it protected your PC, choose <b>More info</b>, then <b>Run anyway</b>. It says this because the program is home-made and unsigned.</li>
+<li>If it says Python is missing, press <b>Y</b> to install it, then start Workbench again.</li>
+<li>When Workbench opens, press <b>Install it</b> to add PrusaSlicer, the free program that turns a design into layers. You will not need to open it yourself.</li>
+<li>Go to <b>Settings</b> and enter your plate's measured size and position.</li>
+</ol>
+<p>A black window opens alongside Workbench. Leave it alone. It closes by itself when you close Workbench.</p>
+
+<h2 id="power">5. First power-up</h2>
+<ol>
+<li>Plug in, stand by the switch, and turn it on. The screen should light within a few seconds. Switch off at once if you smell burning or hear buzzing.</li>
+<li>Check the temperatures on screen. Both should read close to room temperature. A negative number or something wildly wrong means a temperature sensor is disconnected, so switch off and do not heat it.</li>
+<li>Press <b>Home</b> on the screen, with your hand on the switch. The head and bed should move to one corner and stop cleanly. If either grinds against its end, switch off and check the end-stop switches and their plugs.</li>
+<li>Set the nozzle to 100 °C. Watch it climb steadily and hold, then do the same with the bed at 50 °C.</li>
+<li>Check that a fan on the print head is spinning by the time the nozzle is warm. If it doesn't, stop, because the head will jam.</li>
+</ol>
+
+<h2 id="level">6. Level the bed</h2>
+<p>This matters more than any other setting. Do it with the gold plate <b>on</b>, because the sensor detects metal and a steel plate changes its reading. The height that suited the old surface could drive the nozzle into this one.</p>
+<div class="warn"><b>The plate already has scrape marks.</b><p>They suggest the nozzle has run too low before. For the first try, keep a hand on the power switch.</p></div>
+<h3>Rough level with the knobs</h3>
+<ol>
+<li>Wipe any plastic off the nozzle tip while it is warm. Heat the bed to 60 °C and wait five minutes.</li>
+<li>Home the printer, then open <b>Tool</b>, then <b>Leveling</b>, and use the corner points.</li>
+<li>At each corner, slide a sheet of ordinary printer paper under the nozzle. Turn the knob beneath that corner until the paper just drags.</li>
+<li>Go round twice, since each corner affects the others.</li>
+</ol>
+<h3>Automatic level</h3>
+<ol>
+<li>In the same place choose <b>Auto</b>. The sensor visits 16 points and shows a height for each.</li>
+<li>If the numbers differ by more than 0.8 mm, adjust the knobs and run it again. Smaller is better.</li>
+<li>If the sensor hangs over the edge of the smaller plate, or over a clip, that reading will be wrong. Move the clip or centre the plate.</li>
+</ol>
+<h3>Set the nozzle height (Z offset)</h3>
+<ol>
+<li>Open <b>Z offset</b>. The head moves over the bed.</li>
+<li>Put the paper under the nozzle and lower it in 1 mm, then 0.1 mm steps, until the paper just drags.</li>
+<li>Press <b>Confirm</b> to save.</li>
+</ol>
+<p>Owners report running the automatic level with the bed already at printing temperature, and repeating it after switching on. Repeat the Z offset whenever you change the plate or nozzle.</p>
+
+<h2 id="load">7. Load filament</h2>
+<ol>
+<li>Hang the spool so that it turns freely. Snip the end of the filament at 45° and straighten the last few centimetres.</li>
+<li>Raise the head so it is clear of the plate.</li>
+<li>On the screen choose <b>Preheat nozzle</b>, or use <b>PLA</b> on Workbench's Control page. Use 200 °C for PLA.</li>
+<li>Push the filament through the run-out sensor, squeeze the extruder lever, and feed it up the tube until it stops at the head.</li>
+<li>Choose <b>Extruded filament</b> on the screen, or <b>Feed 50 mm</b> in Workbench, until clean plastic comes out.</li>
+<li>Wipe the nozzle with folded paper or brass wool. It is hot.</li>
+</ol>
+<p><b>To unload</b>, heat to the same temperature, feed 10 mm forward, then choose <b>Unload filament</b>. Never pull cold filament.</p>
+<p>If you don't know what was last in the printer, heat to 220 °C and push PLA through until the colour runs clean.</p>
+
+<h2 id="first">8. First print</h2>
+<ol>
+<li>In Workbench, open <b>Print</b> and pick <b>First-layer test</b>. Leave everything on PLA and Standard, then press <b>Prepare print</b>.</li>
+<li>Check there are no red crosses in the list. Put the card in the laptop, press <b>Copy to card</b>, then <b>Eject</b>.</li>
+<li>Put the card in the printer. Choose <b>Print</b> on its screen and pick the file.</li>
+<li>Watch the five squares go down and compare them with the table. You can nudge the height with the Z compensation arrows while it prints.</li>
+<li>Once the squares are good, print the <b>20 mm cube</b> and measure it. Within 0.2 mm is good for this sort of printer.</li>
+</ol>
+<table><tr><th>What you see</th><th>What it means</th><th>Do this</th></tr>
+<tr><td>Smooth sheet, lines joined, slight sheen</td><td>Correct</td><td>Save the Z offset and carry on</td></tr>
+<tr><td>Separate round strings that peel off</td><td>Nozzle too high</td><td>Lower Z offset by 0.05 to 0.1 mm</td></tr>
+<tr><td>Rough ridges, see-through patches, clicking extruder</td><td>Nozzle too low</td><td>Raise Z offset by 0.05 to 0.1 mm</td></tr>
+<tr><td>Some squares good, others not</td><td>Bed not level</td><td>Repeat section 6 for the corners that differ</td></tr>
+<tr><td>Nozzle scraping the plate</td><td>Far too low</td><td>Switch off at once and redo Z offset</td></tr></table>
+
+<h3>If a print goes wrong: the frog test</h3>
+<p>Your <b>garden_frog.gcode</b> was made in Cura and is known to run on this machine. Drop it on Workbench to check it and copy it to a card. If the frog prints badly too, the fault is in the printer, plate or levelling. If the frog is fine but a new design isn't, look at that design and its settings. It runs at 230 °C with the bed at 80 °C, which suits PETG, and takes about 3 hours.</p>
+<p>The frog has one quirk. When it finishes, the head parks at the back left and then drops to 10 mm. That is safe for the frog, but could hit a tall part near that corner. Files made by Workbench lift the head instead.</p>
+
+<h2 id="everyday">9. Everyday printing</h2>
+<ol>
+<li><b>Get a design.</b> Download one from Thingiverse or Printables, or draw your own.</li>
+<li><b>Open it</b> by dropping it on Workbench. A Thingiverse ZIP can go straight in: Workbench keeps the designs and ignores the pictures. STL, 3MF, OBJ and STEP files open too.</li>
+<li><b>Place it.</b> Use <b>Lay on a side</b> and click the largest flat face. Change size or copies if you want. It turns red if it won't fit.</li>
+<li><b>Choose</b> material, layers, strength and supports (section 11).</li>
+<li><b>Prepare print.</b> Drag the layer slider to see exactly what the printer will do. Look for parts that begin in mid-air, which need supports.</li>
+<li><b>Copy to card</b>, eject, and print from the printer's screen.</li>
+<li><b>Watch the first layer.</b> If it sticks, the rest usually works.</li>
+<li><b>Let the plate cool</b> below about 35 °C, then lift it off and flex it. The part should pop free without a scraper.</li>
+</ol>
+<p>Designs are kept in <b>Documents, Tronxy Workbench, Designs</b>. Finished print files are in <b>Print files</b> beside it, so you can print something again without preparing it twice.</p>
+
+<h2 id="card">10. Memory card</h2>
+<ul>
+<li>The printer takes a microSD card (Tronxy calls it a TF card). A review of this model puts the slot at the rear of the base. You may need an adapter for the laptop.</li>
+<li>Use a card of 32 GB or less, formatted as <b>FAT32</b>. To format one in Windows, right-click it in File Explorer, choose <b>Format</b> and pick FAT32. That wipes the card.</li>
+<li>Workbench gives files short, plain names because the printer can struggle with long names and symbols.</li>
+<li>Every copy is read back and compared before Workbench says it is done.</li>
+<li>Always press <b>Eject</b> first, and never pull the card from the printer during a print.</li>
+</ul>
+
+<h2 id="settings">11. Choosing settings</h2>
+<h3>Material</h3>
+<table><tr><th>Material</th><th>Nozzle, bed</th><th>Good for</th><th>Watch out for</th></tr>
+<tr><td>PLA</td><td>210 then 205 °C, 60 °C</td><td>Almost everything indoors</td><td>Softens at about 55 to 60 °C, so not in a hot car or near heaters</td></tr>
+<tr><td>PETG</td><td>230 °C, 80 °C</td><td>Brackets, outdoor parts, up to about 70 °C</td><td>Fine strings. Can grip the plate, so cool it fully</td></tr>
+<tr><td>TPU</td><td>225 °C, 45 °C</td><td>Bumpers, feet, seals</td><td>Slow. Use 95A or firmer on this long feed tube</td></tr>
+<tr><td>ABS</td><td>240 °C, 100 °C</td><td>Parts up to about 90 °C</td><td>Warps without an enclosure. Fumes</td></tr></table>
+<p>The PETG temperatures, print speeds and retraction match your garden frog file, which is known to print well here. The other temperatures are sensible starting points. Check them against the spool's label and use <b>Nozzle adjustment</b> to shift by 5 °C at a time. Workbench stops at 260 °C, below the 275 °C rating, because the feed tube inside this type of head starts to break down. Keep to 240 °C or less for regular use.</p>
+<h3>Layers</h3>
+<ul><li><b>Draft, 0.28 mm</b>: quickest, visible lines.</li><li><b>Standard, 0.20 mm</b>: the usual choice.</li><li><b>Fine, 0.12 mm</b>: smooth curves, up to twice the time.</li></ul>
+<h3>Strength</h3>
+<ul><li><b>Light</b>: 2 walls, 10% filled. Models and mock-ups.</li><li><b>Normal</b>: 3 walls, 20% filled. General use.</li><li><b>Strong</b>: 4 walls, 45% filled. Brackets and jigs.</li></ul>
+<p>Parts are weakest between layers. Lay a hook or bracket on its side so that the load runs along the layers.</p>
+<h3>Supports and brim</h3>
+<p>A slope up to about 45° prints without help. Beyond that, turn on supports. <b>From plate</b> leaves fewer marks, and <b>Everywhere</b> is for overhangs above other parts of the model. Add a brim to tall, thin or sharp-cornered parts that might lift.</p>
+
+<h2 id="control">12. Control over USB</h2>
+<p>The Control page can run the printer without its touchscreen: move, heat, feed filament, level the bed, set the nozzle height, and start prints from the card.</p>
+<ol>
+<li>Connect the printer's USB socket straight to the laptop, not through a hub. Switch the printer on.</li>
+<li>Open <b>Control</b>, choose the port (usually named CH340) and press <b>Connect</b>. If no port appears, let Windows Update install the driver, or try another cable, as some only carry power.</li>
+<li>Press <b>Home</b> before moving anything.</li>
+</ol>
+<ul>
+<li>Heaters go off after 30 minutes without a click, and when you close Workbench. Don't let the laptop sleep or pull the cable while the printer is hot. If that happens, switch the printer off at its own switch.</li>
+<li><b>Emergency stop</b> halts everything. Afterwards, switch the printer off and on again.</li>
+</ul>
+<h3>If the touchscreen isn't working</h3>
+<ol>
+<li><b>Level.</b> Set the bed to 60 °C, wait for it, then press <b>Level and save</b>.</li>
+<li><b>Nozzle height.</b> Lay paper on the plate and press <b>Go to the middle</b>. Lower with <b>Z down</b>, using 1 mm then 0.1 mm steps, until the paper just drags. Press <b>Paper drags: save</b>, then check it once more.</li>
+<li><b>Print.</b> Put the card in the <b>printer</b>, press <b>Read the card</b> and choose a file. Keep the laptop awake until it finishes.</li>
+</ol>
+<p>Pause and Stop can wait until heating finishes. In a hurry, use the switch on the printer.</p>
+<div class="note"><p><b>Why prints run from the card.</b> Owners of this model report that the factory firmware doesn't apply its saved levelling when a print is sent down the USB cable. Starting a file that is on the card avoids that.</p></div>
+
+<h2 id="care">13. Looking after it</h2>
+<table><tr><th>When</th><th>Job</th></tr>
+<tr><td>Every print</td><td>Wipe the plate with isopropyl alcohol once it is cold, and keep fingers off the surface. Check the nozzle is clean.</td></tr>
+<tr><td>Every few prints</td><td>Brush dust and strands off rails, wheels and the extruder gear.</td></tr>
+<tr><td>Monthly</td><td>Check belts, wheels and frame screws. Check the ribbon cable for wear and the plugs for a snug fit.</td></tr>
+<tr><td>Every 3 months</td><td>Clean the tall Z screws and add a little grease or light oil. Keep oil off the wheels and plate.</td></tr>
+<tr><td>When prints turn rough</td><td>Change the 0.4 mm brass nozzle. Heat to 220 °C, hold the block with one spanner and turn the nozzle with another, then redo the Z offset.</td></tr>
+<tr><td>Once a year</td><td>Unplugged, open the base. Check the mains terminals are tight and clear dust from the fans.</td></tr></table>
+<p>Filament soaks up damp. Keep spools in a sealed box with silica gel. Popping sounds and extra strings mean it needs drying.</p>
+
+<h2 id="faults">14. Fault finder</h2>
+<table><tr><th>Problem</th><th>Try, in this order</th></tr>
+<tr><td>Won't switch on</td><td>Wall socket and lead, voltage switch on 220 V, then the fuse</td></tr>
+<tr><td>Screen blank, but fans run</td><td>Switch off and reseat the screen's flat cable</td></tr>
+<tr><td>Touch is erratic or sticks</td><td>Loosen the screen's fixing screws slightly, then reseat its ribbon. On this printer the metal strips face opposite ways at each end. Section 12 shows how to manage without the screen</td></tr>
+<tr><td>Won't read the card</td><td>FAT32 format, 32 GB or less, short file name, other way up, another card</td></tr>
+<tr><td>Won't heat, or reads negative</td><td>Switch off and unplug. Check the heater and sensor wires at the head and the ribbon cable</td></tr>
+<tr><td>Print won't stick</td><td>Clean the plate, lower the Z offset slightly, level again, raise the bed by 5 °C, add a brim</td></tr>
+<tr><td>Print won't come off</td><td>Let it cool fully, then flex the plate</td></tr>
+<tr><td>No plastic, or very little</td><td>Tangled spool, nozzle hot enough, tube pushed fully home, blocked nozzle, worn extruder gear</td></tr>
+<tr><td>Extruder clicks</td><td>Nozzle too low, too cold or partly blocked</td></tr>
+<tr><td>Plastic comes out of the second inlet</td><td>Block the unused inlet (section 3)</td></tr>
+<tr><td>Fine strings</td><td>Lower the nozzle by 5 °C, dry the filament</td></tr>
+<tr><td>Layers shift sideways</td><td>Belt tension, pulley screws, something catching the bed or ribbon cable</td></tr>
+<tr><td>Corners lift</td><td>Clean plate, brim, no draughts</td></tr>
+<tr><td>Bottom edge bulges</td><td>Raise the Z offset slightly, lower the bed by 5 °C</td></tr>
+<tr><td>Stops as if out of filament</td><td>The run-out sensor. Owners report the plastic one wears a groove</td></tr>
+<tr><td>Workbench can't connect</td><td>Printer on, another cable, close Cura or any other printer program, press Look again</td></tr>
+<tr><td>"Does not fit" but it should</td><td>Check the plate size in Settings, turn it 90°, or turn the brim off</td></tr></table>
+<h3>Clearing a blocked nozzle</h3>
+<ol><li>Heat to 220 °C and push filament by hand. If some comes out, keep going until it runs clean.</li>
+<li>Still blocked? Cool to 90 °C, then pull the filament out firmly in one go. It often brings the blockage with it. Repeat until the tip comes out clean.</li>
+<li>If that fails, fit a new nozzle. They cost very little.</li></ol>
+
+<h2 id="advanced">15. Advanced</h2>
+<h3>Finer slicing control</h3>
+<p>After preparing a print, choose <b>Open in PrusaSlicer for finer settings</b>. Your model and every Workbench setting load into the full program. Save the G-code there, then drop it on Workbench to check it and copy it to the card.</p>
+<h3>Why there is no levelling command in the print file</h3>
+<p>Guides often add <code>G29</code> to the start of a print. Tronxy's own settings file for this family says a levelling command isn't needed in the print file, and owners who added one had mixed results. Your frog file has it switched off as well. Workbench leaves it out and relies on the levelling you save from the screen.</p>
+<h3>Calibrating how much filament it feeds</h3>
+<ol><li>With the nozzle at 210 °C, mark the filament 120 mm before it enters the extruder.</li><li>In Control, feed 50 mm twice.</li><li>Measure from the extruder to the mark. 20 mm is perfect. 27 mm means it fed only 93 mm.</li>
+<li>If it is out by more than 3 mm, check for slipping and a partly blocked nozzle first. Only then consider changing the firmware's feed value.</li></ol>
+<h3>Firmware</h3>
+<p>Leave it alone if the printer works. Boards differ between batches, and the wrong file can stop the printer starting. If you ever want to change it, back up the settings and firmware first. The guide by Eddy Beaupre in section 17 explains how, but it is written for the non-Titan model.</p>
+
+<h2 id="spec">16. Specification</h2>
+<table><tr><td>Print volume</td><td>255 × 255 × 260 mm (less with the smaller plate)</td></tr><tr><td>Filament</td><td>1.75 mm</td></tr><tr><td>Nozzle</td><td>0.4 mm, 275 °C maximum</td></tr><tr><td>Bed</td><td>120 °C maximum (Workbench stops at 110 °C)</td></tr>
+<tr><td>Speed</td><td>20 to 150 mm/s, 60 mm/s advised</td></tr><tr><td>Power</td><td>110/220 V AC in, 24 V 360 W out</td></tr><tr><td>Room temperature</td><td>8 to 40 °C</td></tr><tr><td>Card and cable</td><td>microSD (TF) card, USB at 115200 baud</td></tr>
+<tr><td>Size and weight</td><td>478 × 455 × 520 mm, about 12 kg packed</td></tr><tr><td>Maker's support</td><td>support@tronxy.com</td></tr></table>
+
+<h2 id="sources">17. Sources</h2>
+<ul class="src">
+<li>The rating plate, your photos and your garden_frog.gcode</li>
+<li><a href="https://store.tronxy.com/storage/upload/202405/pKPJHqdIsOMIklV3VsnGqaLmxhQ4zddl1iGQJ77u.pdf">Tronxy XY-3 Pro V2 manual</a>: screen names, loading, levelling, fault list</li>
+<li><a href="https://manualzz.com/doc/61730346/tronxy-xy-2-pro-user-s-manual-and-installation-manual">Tronxy XY-2 Pro manual, summary</a>: specification, voltage switch</li>
+<li><a href="https://manuals.plus/asin/B092QZZ71W">XY-2 Pro 2E guide</a>: two-inlet head, maintenance</li>
+<li><a href="https://all3dp.com/1/tronxy-xy-2-pro-review-3d-printer-specs/">All3DP hands-on review</a>: 16-point levelling, card slot position</li>
+<li><a href="https://github.com/EddyBeaupre/Tronxy-XY2-Pro">Eddy Beaupre's XY-2 Pro notes</a>: USB and levelling, firmware backup</li>
+<li><a href="https://gist.github.com/matiaspl/3239e7500dfd80c68e4b95a0b77373ad">Tronxy settings files, translated</a>: firmware limits, levelling notes</li>
+<li><a href="https://forum.drucktipps3d.de/forum/thread/12520-tronxy-xy-2-pro-autolevel-z-offset-frage/">Owners' forum thread on levelling</a> (German)</li>
+<li><a href="https://github.com/Steffen-W/tronxy-usb">tronxy-usb</a>: the open-source USB link that Workbench's Control page uses</li>
+</ul>
+<p class="src">Material temperatures, cleaning methods and print advice are general 3D-printing practice rather than Tronxy instructions.</p>
+</article></body></html>

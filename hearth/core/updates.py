@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, List, Optional, Tuple
 
 from .. import __version__
+from .taskbar import console_python_for
 
 log = logging.getLogger("hearth")
 
@@ -208,9 +209,7 @@ def _put_back(folder: Path, backup: Path, done: List[str]) -> None:
 
 def _install_libraries(folder: Path) -> None:
     """Install anything new that requirements.txt asks for, into Hearth's own Python."""
-    python = Path(sys.executable)
-    console = python.with_name("python.exe") if python.name.lower() == "pythonw.exe" else python
-    result = _run([str(console), "-m", "pip", "install", "-r", "requirements.txt",
+    result = _run([console_python_for(sys.executable), "-m", "pip", "install", "-r", "requirements.txt",
                    "--disable-pip-version-check"], folder)
     if result.returncode != 0:
         log.error("pip failed: %s", result.stderr[-4000:])

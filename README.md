@@ -3,12 +3,13 @@
 ![Hearth](hearth/icon.png)
 
 Home life, kept in one place: a personal desktop toolbox. One window, a sidebar of tools, and each tool is a
-self-contained "sub-app" you can add to over time. It ships with two:
+self-contained "sub-app" you can add to over time. It ships with these:
 
 | Tool | What it does |
 |---|---|
 | **Photos** | Very fast photo and video browser with a timestamp "power filter" for clearing out work photos, plus finding and naming the people in your photos, video playback, duplicate finding and photo-book folders. |
 | **Mail** | A simple Gmail client - read, write, reply, forward, archive - that also sorts email into categories and pulls out your latest insurance documents, subscriptions and regular bills. |
+| **3D printing** | Opens Workbench, which prepares designs for a Tronxy XY-2 Pro printer and fills its SD card, and keeps a library of every part so that it can be printed again. |
 
 Everything runs on this computer. Nothing is uploaded anywhere.
 
@@ -444,6 +445,21 @@ new email by itself every five minutes while it's open (or click **Sync now**).
 
 Amounts and renewal dates are read from email text, so treat them as pointers to
 check, not as exact figures.
+
+## 3D printing
+
+**Open Workbench** starts the 3D printer program in its own window. It comes with Hearth,
+so there is nothing else to install except the free
+[PrusaSlicer](https://www.prusa3d.com/prusaslicer/), which turns a design into a print file.
+
+* **Parts library**: every part you put on the SD card or save is kept, with its picture,
+  design, settings, dates printed, whether it came out well, and your notes.
+* **Print again** opens Workbench with that part's print file ready for the SD card.
+  **Open** loads its design, to change the size or settings; the new settings are kept as
+  another version of the same part.
+* The library is ordinary files in `Documents\Tronxy Workbench\Library`, so it can be
+  backed up. Removing a part moves it to a `Removed` folder there.
+* Closing Hearth doesn't close Workbench. Closing Workbench's window does.
 
 ## Adding your own tool
 

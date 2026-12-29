@@ -21,6 +21,10 @@ hearth/
     __init__.py         defines APP (a SubApp subclass); Qt imported lazily
     <logic>.py          the tool's rules and data work - NO Qt imports, unit-tested
     <screen>.py         Qt widgets - thin, they call the logic modules
+  apps/printing/workbench/   Workbench, the 3D printer program: a complete program of its
+                        own (standard library only, no Qt) that runs beside Hearth. Its
+                        `vendor` and `static/lib` folders are other people's code: leave
+                        them as they are
   apps/_template/       starting point for a new tool
   selftest.py           drives the real windows against a fake library and mailbox
 tests/                  pytest; test_<module>.py per area
