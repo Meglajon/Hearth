@@ -33,7 +33,6 @@ _QUERY = 0
 _GET_ARGUMENTS, _SET_DESCRIPTION, _SET_FOLDER, _SET_ARGUMENTS = 10, 7, 9, 11
 _SET_ICON, _GET_PATH, _SET_PATH = 17, 3, 20
 _LOAD, _SAVE = 5, 6
-_READ_WRITE = 2                     # STGM_READWRITE
 _IN_PROCESS = 1                     # CLSCTX_INPROC_SERVER
 _ICONS_CHANGED = 0x08000000         # SHCNE_ASSOCCHANGED: "look at the icons again"
 _LONGEST_TEXT = 2048                # characters read back from a shortcut
@@ -109,7 +108,9 @@ class _Link:
         """Open an existing shortcut file."""
         file = self._as(_IID_PERSIST_FILE)
         try:
-            _check(taskbar.com_method(file, _LOAD, ctypes.c_wchar_p, ctypes.c_uint32)(str(path), _READ_WRITE))
+            just_read = 0
+            _check(taskbar.com_method(file, _LOAD, ctypes.c_wchar_p, ctypes.c_uint32)(
+                str(path), just_read))
         finally:
             taskbar.com_method(file, taskbar.RELEASE)()
 
@@ -158,6 +159,15 @@ def _desktop_shortcut() -> Path:
     return Path(text.value or Path.home() / "Desktop") / f"{APP_NAME}.lnk"
 
 
+def _is_ours(path: Path, folder: str) -> bool:
+    """Whether the shortcut file at `path` exists and starts this copy of Hearth."""
+    if not path.exists():
+        return False
+    with _Link() as link:
+        link.load(path)
+        return belongs_to_hearth(link.target(), link.arguments(), folder)
+
+
 def refresh(details: ShortcutDetails, appdata: str) -> List[Path]:
     """Write the Start menu shortcut, and correct the Desktop one and any taskbar pin that
     start this copy of Hearth. Returns the shortcuts written."""
@@ -167,15 +177,12 @@ def refresh(details: ShortcutDetails, appdata: str) -> List[Path]:
     start.parent.mkdir(parents=True, exist_ok=True)
     for path in [start, _desktop_shortcut(), *taskbar_pins(appdata)]:
         try:
+            if path != start and not _is_ours(path, details.folder):
+                continue
+            # a new shortcut each time: Windows won't add an app ID to one it has loaded
             with _Link() as link:
-                if path != start:
-                    if not path.exists():
-                        continue
-                    link.load(path)
-                    if not belongs_to_hearth(link.target(), link.arguments(), details.folder):
-                        continue
                 link.write(path, details)
-                written.append(path)
+            written.append(path)
         except OSError:
             log.exception("Couldn't update the shortcut %s", path)
     ctypes.windll.shell32.SHChangeNotify(_ICONS_CHANGED, 0, None, None)
