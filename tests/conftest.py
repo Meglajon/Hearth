@@ -2,11 +2,30 @@
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _use_real_letters() -> None:
+    """Give the hidden test screen Windows' own font. Without one every letter is drawn as a
+    wide box, and nothing seems to fit. Just the one font: loading them all takes seconds."""
+    fonts = Path(tempfile.gettempdir()) / "hearth-test-fonts"
+    fonts.mkdir(exist_ok=True)
+    for name in ("segoeui.ttf", "segoeuib.ttf"):
+        source = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / name
+        if source.exists() and not (fonts / name).exists():
+            shutil.copy(source, fonts / name)
+    os.environ.setdefault("QT_QPA_FONTDIR", str(fonts))
+
+
+if os.name == "nt":
+    _use_real_letters()
 
 
 @pytest.fixture(scope="module")

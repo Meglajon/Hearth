@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QHBoxL
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 from ...core.job import Job
+from ...core.layout import ElidedLabel, flow_bar
 from ...core.paths import documents_dir
 from ...core.text import escape_html
 from . import classify as C
@@ -100,19 +101,14 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        bar = QWidget()
-        bar.setObjectName("toolbar")
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(8, 6, 8, 6)
+        bar, row = flow_bar("toolbar")          # wraps on a small screen
         self.connect_btn = QPushButton("Connect to Gmail…")
         self.connect_btn.setObjectName("primary")
         self.sync_btn = QPushButton("Sync now")
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setVisible(False)
-        self.account_label = QLabel("")
+        self.account_label = ElidedLabel("", max_width=640, min_width=160)
         self.account_label.setObjectName("muted")
-        self.account_label.setWordWrap(True)      # a long status mustn't widen the window
-        self.account_label.setMinimumWidth(160)
         self.progress = QProgressBar()
         self.progress.setFixedWidth(180)
         self.progress.setVisible(False)
@@ -128,7 +124,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         row.addWidget(self.connect_btn)
         row.addWidget(self.sync_btn)
         row.addWidget(self.stop_btn)
-        row.addWidget(self.account_label, 1)
+        row.addWidget(self.account_label)
         row.addWidget(self.progress)
         row.addWidget(self.hide_promos)
         row.addWidget(self.search)

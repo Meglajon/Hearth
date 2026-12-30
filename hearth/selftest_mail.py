@@ -150,8 +150,8 @@ def _sync_checks(mail, window, work, check, pump, wait_for, shot, expected) -> N
         check("mail: email deleted in Gmail disappears here", 1 not in mail.by_uid,
               f"{len(mail.by_uid)} left")
         check("mail: sync leaves the screen ready", not mail.progress.isVisible()
-              and mail.sync_btn.isEnabled() and "last synced" in mail.account_label.text(),
-              mail.account_label.text())
+              and mail.sync_btn.isEnabled() and "last synced" in mail.account_label.full_text(),
+              mail.account_label.full_text())
         if m is None:
             return
         _client_checks(mail, window, imap, smtp, check, pump, wait_for, shot, INBOX, SEEN)
@@ -168,6 +168,7 @@ def _sync_checks(mail, window, work, check, pump, wait_for, shot, expected) -> N
         check("mail: connection failure is reported and recovered from",
               "Gmail" not in expected and mail.sync_btn.isEnabled() and not mail.progress.isVisible())
     finally:
+        mail.password = ""              # so a later background check can't try the real Gmail
         view_mod.GmailClient, smtp_client.send_message = real_client, real_send
 
 

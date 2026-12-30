@@ -483,7 +483,7 @@ def test_background_check_has_no_pop_ups(app, mail, monkeypatch):
                         lambda a, p: I.GmailClient(a, p, host="127.0.0.1", port=9))
     before = len(mail.told)
     mail._check_for_mail()
-    assert _wait(app, lambda: not mail._busy(), 60)
+    assert _wait(app, lambda: not mail._busy() and mail.sync_btn.isEnabled(), 60)
     assert len(mail.told) == before and mail.sync_btn.isEnabled()
 
 
