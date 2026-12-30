@@ -1,0 +1,8 @@
+Mac mini M4 power button base - the Original by gijsmans3773
+Designed by gijsmans: https://www.thingiverse.com/thing:6826809
+Licence: Creative Commons Attribution-ShareAlike (CC BY-SA)
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Changed here: the designer's two files (mini_M4_01_v2.stl and mini_M4_02_v2.stl) are laid out
+together on one plate, and a print file was made for a Tronxy XY-2 Pro. The shapes are as
+designed. This version is shared under the same licence.

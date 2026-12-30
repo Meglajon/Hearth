@@ -458,6 +458,9 @@ so there is nothing else to install except the free
 * **Print again** opens Workbench with that part's print file ready for the SD card.
   **Open** loads its design, to change the size or settings; the new settings are kept as
   another version of the same part.
+* Two parts come with it: the Celtic heart, and a stand that lets you work a 2024 Mac mini's
+  power button by pressing down on the Mac
+  ([gijsmans' design](https://www.thingiverse.com/thing:6826809), CC BY-SA).
 * The library is ordinary files in `Documents\Tronxy Workbench\Library`, so it can be
   backed up. Removing a part moves it to a `Removed` folder there.
 * Closing Hearth doesn't close Workbench. Closing Workbench's window does.

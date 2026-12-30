@@ -27,7 +27,7 @@ from library import Library  # noqa: E402
 import testmodels  # noqa: E402
 from printer import Printer, note  # noqa: E402
 
-VERSION = "1.13"
+VERSION = "1.14"
 PORT = int(os.environ.get("WORKBENCH_PORT", "8757"))
 TOKEN = os.environ.get("WORKBENCH_TOKEN") or secrets.token_urlsafe(24)
 HOME = Path(os.environ.get("WORKBENCH_HOME") or Path.home() / "Documents" / "Tronxy Workbench")

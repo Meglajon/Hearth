@@ -40,7 +40,7 @@ def test_the_command_says_which_part():
     assert parts.workbench_command("python3", "again=heart")[-1] == "again=heart"
 
 
-def test_the_bundled_workbench_starts_and_brings_its_first_part(tmp_path):
+def test_the_bundled_workbench_starts_and_brings_its_first_parts(tmp_path):
     port = "8791"
     env = {**os.environ, "WORKBENCH_PORT": port, "WORKBENCH_HOME": str(tmp_path / "home"),
            "WORKBENCH_LOGS": str(tmp_path), "WORKBENCH_NO_WINDOW": "1"}
@@ -55,7 +55,8 @@ def test_the_bundled_workbench_starts_and_brings_its_first_part(tmp_path):
                 time.sleep(0.2)
         assert b"Workbench" in page
         found = parts.list_parts(tmp_path / "home" / "Library")
-        assert "Celtic heart" in [part.name for part in found]
+        assert [part.name for part in found if part.has_design and part.picture] == [
+            "Mac mini M4 power button stand", "Celtic heart"]
     finally:
         running.kill()
         running.wait()
