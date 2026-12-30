@@ -27,6 +27,7 @@ from .drafts import DraftStore
 from .imap_client import INBOX, SENT, MailError
 from .mailbox import BODY, CHANGE, RAW, MailboxWorker
 from .reading import parse_original
+from .storage_window import StorageWindow
 
 log = logging.getLogger("hearth.mail")
 
@@ -49,6 +50,7 @@ class ClientMixin:
         self.is_closing = False           # one-shot timers may still fire while Hearth closes
         self.mailbox: Optional[MailboxWorker] = None
         self.compose_windows: Dict[str, ComposeWindow] = {}
+        self.storage_window: Optional[StorageWindow] = None
         self.sending: Dict[str, Job] = {}
         self._waiting_raw: Dict[int, str] = {}           # uid -> reply / reply_all / forward
         self.attachment_targets: Dict[int, tuple] = {}   # uid -> (folder, open it?, date stamp)
@@ -71,6 +73,13 @@ class ClientMixin:
         self.new_btn.setToolTip("Write a new email (N)")
         self.new_btn.clicked.connect(lambda *_: self.new_email())
         return self.new_btn
+
+    def _build_storage_button(self) -> QPushButton:
+        self.storage_btn = QPushButton("🧹 Free up space…")
+        self.storage_btn.setToolTip("See how full your Google account is, and clear out photos, "
+                                    "videos and big emails.")
+        self.storage_btn.clicked.connect(lambda *_: self.open_storage())
+        return self.storage_btn
 
     def _build_reader_bar(self) -> QWidget:
         """The buttons above the email being read."""
@@ -414,6 +423,36 @@ class ClientMixin:
             self.ctx.set_status(f"Moved {_count(msgs)} to Gmail's Bin. It's kept there for "
                                 "30 days if you need it back.")
 
+    # ================================================================ freeing up space
+    def open_storage(self) -> None:
+        """Show the Free up space window."""
+        if not self._ensure_mailbox():
+            QMessageBox.information(self, "Mail", "Connect to Gmail first (top left).")
+            return
+        if self.storage_window is None:
+            window = StorageWindow(self.address, self._gmail_factory(), self.settings, self)
+            window.moved.connect(lambda uids, w=window: self._storage_moved(w, uids))
+            self.storage_window = window
+        self.storage_window.show()
+        self.storage_window.raise_()
+        self.storage_window.activateWindow()
+
+    def _storage_moved(self, window: StorageWindow, uids: List[int]) -> None:
+        """Emails went to the Bin from the Free up space window: drop them here too."""
+        if window is not self.storage_window or self.store is None:
+            return                              # it belonged to another account
+        now = time.monotonic()
+        for uid in uids:
+            self._changed_at[uid] = now
+        self._apply_locally("bin", [self.by_uid[u] for u in uids if u in self.by_uid], True)
+        self._refresh_lists(keep_place=True)
+
+    def _drop_storage_window(self) -> None:
+        """Close the Free up space window for good (Hearth is closing, or the account changed)."""
+        window, self.storage_window = self.storage_window, None
+        if window is not None:
+            window.shutdown()
+
     def toggle_read(self) -> None:
         msgs = self._selected_msgs()
         if msgs:
@@ -536,6 +575,7 @@ class ClientMixin:
             window.close()
         for job in list(self.sending.values()):
             job.wait(30000)
+        self._drop_storage_window()
         self._stop_mailbox()
 
 

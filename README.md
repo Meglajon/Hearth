@@ -415,6 +415,25 @@ new email by itself every five minutes while it's open (or click **Sync now**).
 * Made a mistake? **Ctrl+Z** undoes the last archive, delete, read mark or star.
 * Changes go to Gmail straight away, so your phone and the Gmail website agree.
 
+### Freeing up space
+
+Google gives one allowance to Gmail, Google Photos and Drive together. **🧹 Free up
+space…** (bottom left in Mail) helps you clear it.
+
+* **Email** - pick **Emails with photos**, **Emails with videos**, **Big emails** or
+  **Marketing over a year old** and click **Find**. It searches your whole mailbox, not
+  just the period Hearth downloads, and lists the biggest first.
+  * **Save attachments…** saves the photos and other files in the selected emails to a
+    folder. Do this first for anything you want to keep.
+  * **Move to Bin…** moves the selected emails to Gmail's Bin, after asking. The whole
+    email goes, not just its photos. The space comes back when the Bin is emptied: by
+    itself after 30 days, or straight away with **Open Gmail's Bin**.
+* **Google Photos** - Google doesn't let other programs delete from Google Photos, so
+  Hearth opens the right pages and gives the steps, starting with getting a copy.
+  Deleting there can also delete photos from your phone.
+* **Google Drive** - opens Drive's list of files, biggest first. Hearth's app password
+  can't open Drive itself.
+
 ### Keys (in the email list)
 
 | Key | Does |
@@ -493,8 +512,9 @@ hearth/
     photos/         meta.py filters.py dupes.py ops.py   <- logic, no GUI, unit-tested
                     grid.py panels.py viewer.py thumbs.py view.py  <- screens
     mail/           classify.py rules.py imap_client.py smtp_client.py sync.py store.py
-                    compose.py drafts.py reading.py   <- logic, no GUI, unit-tested
-                    view.py view_client.py compose_window.py mailbox.py  <- screens
+                    compose.py drafts.py reading.py storage.py   <- logic, no GUI, unit-tested
+                    view.py view_client.py compose_window.py mailbox.py
+                    storage_window.py  <- screens
     _template/      starting point for a new tool
 tests/              run with:  .venv\Scripts\python -m pytest tests
 ```

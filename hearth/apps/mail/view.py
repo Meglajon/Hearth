@@ -24,7 +24,7 @@ from . import classify as C
 from .classify import Classifier, Msg
 from .compose import Draft
 from .imap_client import (GmailClient, MailError, attachments_from_raw, gmail_link,
-                          since_date)
+                          since_date, unique_path)
 from .rules import load_user_rules
 from .store import LABELS_KNOWN, MailStore
 from .sync import PREVIEW_CATEGORIES, run_sync
@@ -152,6 +152,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         self.act_del_cat = rules_menu.addAction("Delete the selected (custom) category")
         self.rules_btn.setMenu(rules_menu)
         lcol.addWidget(self.rules_btn)
+        lcol.addWidget(self._build_storage_button())
         split.addWidget(left)
 
         right = QSplitter(Qt.Orientation.Vertical)
@@ -535,6 +536,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         self.settings.set("your_name", dlg.your_name.text().strip())
         self.settings.set("signature", dlg.signature.toPlainText().rstrip())
         self._stop_mailbox()                    # it was signed in with the old details
+        self._drop_storage_window()             # ...and so was this
         if new_address.lower() != self.address.lower():
             self.address = new_address
             self.settings.set("address", new_address)
@@ -724,7 +726,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         saved = []
         try:
             for name, data in attachments_from_raw(raw):
-                path = _unique(os.path.join(folder, f"{stamp} {name}"))
+                path = unique_path(os.path.join(folder, f"{stamp} {name}"))
                 with open(path, "wb") as f:
                     f.write(data)
                 saved.append(path)
@@ -750,16 +752,6 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         if self.store is not None:
             self.store.close()
 
-
-
-def _unique(path: str) -> str:
-    if not os.path.exists(path):
-        return path
-    stem, ext = os.path.splitext(path)
-    n = 2
-    while os.path.exists(f"{stem} ({n}){ext}"):
-        n += 1
-    return f"{stem} ({n}){ext}"
 
 
 def _remove_if_empty(folder: str) -> None:

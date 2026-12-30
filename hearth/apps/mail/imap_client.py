@@ -12,6 +12,7 @@ from __future__ import annotations
 import email
 import email.policy
 import imaplib
+import os
 import re
 from datetime import datetime, timedelta
 from email.header import decode_header, make_header
@@ -64,6 +65,7 @@ _SIZE = re.compile(rb"RFC822\.SIZE (\d+)")
 _INTERNAL = re.compile(rb'INTERNALDATE "([^"]+)"')
 _FLAGS = re.compile(rb"(?<![-\w])FLAGS \(([^)]*)\)")
 _LABELS = re.compile(rb'X-GM-LABELS \(((?:[^()"]|"(?:[^"\\]|\\.)*")*)\)')
+_QUOTA = re.compile(rb"\bSTORAGE (\d+) (\d+)")       # used and allowed, in KB
 _LABEL_TOKEN = re.compile(rb'"((?:[^"\\]|\\.)*)"|([^\s"]+)')
 
 
@@ -108,6 +110,16 @@ def parse_flag_items(data: Iterable) -> Dict[int, Tuple[bool, bool, Tuple[str, .
         if uid and state is not None:
             out[int(uid.group(1))] = state
     return out
+
+
+def parse_quota(data: Iterable) -> Optional[Tuple[int, int]]:
+    """(bytes used, bytes allowed) from a GETQUOTAROOT answer; None if it doesn't say."""
+    for part in data or []:
+        for line in part if isinstance(part, (list, tuple)) else [part]:
+            found = _QUOTA.search(line) if isinstance(line, bytes) else None
+            if found and int(found.group(2)) > 0:
+                return int(found.group(1)) * 1024, int(found.group(2)) * 1024
+    return None
 
 
 def people_text(value: str) -> str:
@@ -215,30 +227,49 @@ def text_from_raw(raw: bytes, limit: int = 20000) -> str:
     return text[:limit]
 
 
-def attachments_from_raw(raw: bytes) -> List[Tuple[str, bytes]]:
-    """[(filename, bytes)] for every real attachment in a complete raw email."""
+def attachments_from_raw(raw: bytes, inline_pictures_from: Optional[int] = None
+                         ) -> List[Tuple[str, bytes]]:
+    """[(filename, bytes)] for every real attachment in a complete raw email.
+
+    Pictures shown inside the text are left out, being mostly logos and signatures. Give
+    `inline_pictures_from` (bytes) to include the ones at least that big: phones often put
+    real photos there."""
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     out: List[Tuple[str, bytes]] = []
     for part in msg.walk():
         if part.is_multipart():
             continue
         filename = part.get_filename()
-        if not filename:
+        is_inline_picture = (part.get_content_maintype() == "image"
+                             and (part.get_content_disposition() == "inline" or not filename))
+        if is_inline_picture:
+            if inline_pictures_from is None:
+                continue                           # logos and signature images
+        elif not filename:
             continue
-        if part.get_content_disposition() == "inline" and part.get_content_maintype() == "image":
-            continue                               # logos and signature images
         try:
             data = part.get_payload(decode=True)
         except Exception:
             data = None
-        if data:
-            out.append((safe_filename(filename), data))
+        if data and not (is_inline_picture and len(data) < inline_pictures_from):
+            out.append((safe_filename(filename or f"picture.{part.get_content_subtype()}"), data))
     return out
 
 
 def safe_filename(name: str) -> str:
     name = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", name).strip(" .")
     return name[:150] or "attachment"
+
+
+def unique_path(path: str) -> str:
+    """`path`, or the first of "name (2)", "name (3)"… that isn't taken."""
+    if not os.path.exists(path):
+        return path
+    stem, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{stem} ({n}){ext}"):
+        n += 1
+    return f"{stem} ({n}){ext}"
 
 
 # ------------------------------------------------------------------ the connection
@@ -332,6 +363,16 @@ class GmailClient:
         except Exception:
             self.gmail_search = False          # not a Gmail server / extension unavailable
             return set()
+
+    def quota(self) -> Optional[Tuple[int, int]]:
+        """(bytes used, bytes allowed) as Gmail reports them; None if it won't say."""
+        try:
+            typ, data = self.imap.getquotaroot(self.folder)
+        except imaplib.IMAP4.abort:
+            raise                                  # the connection itself has gone
+        except imaplib.IMAP4.error:
+            return None
+        return parse_quota(data) if typ == "OK" else None
 
     # ---- fetching
     def fetch_headers(self, uids: List[int], batch: int = 250,
