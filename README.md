@@ -10,7 +10,7 @@ self-contained "sub-app" you can add to over time. It ships with these:
 | **Photos** | Very fast photo and video browser with a timestamp "power filter" for clearing out work photos, plus finding and naming the people in your photos, video playback, duplicate finding and photo-book folders. |
 | **Mail** | A simple Gmail client - read, write, reply, forward, archive - that also sorts email into categories and pulls out your latest insurance documents, subscriptions and regular bills. |
 | **3D printing** | Opens Workbench, which prepares designs for a Tronxy XY-2 Pro printer and fills its SD card, and keeps a library of every part so that it can be printed again. |
-| **My apps** | Opens your other programs, games and web pages from one place. |
+| **My apps** | Opens your games, programs and web pages, and keeps them up to date, from one place. |
 
 Everything runs on this computer. Nothing is uploaded anywhere.
 
@@ -486,12 +486,21 @@ so there is nothing else to install except the free
 
 ## My apps
 
-A card for each of your other apps, with a button to open it.
+All your games, apps and programs in one place, in groups, each with a card to open it.
 
-* **Find my apps** looks in `Documents\GitHub` for programs that can be started, and at your
-  GitHub account for projects with a web page. Tick the ones you want.
-* **Add a program…** and **Add a web page…** add anything else.
-* The **⋯** menu renames a card or takes it off the list. That never touches the app itself.
+* **Your own web apps and games** come from the list on your GitHub home page
+  (`meglajon.github.io`), with the same names, pictures and groups. Add one there and it
+  turns up here by itself.
+* **Open** gives each web app a window of its own, using your usual browser so that saved
+  games are still there. (Firefox can't do that, so it uses a tab.) The **⋯** menu can open
+  it in a browser tab, or open the copy on this computer.
+* **Updates**: web apps are always the newest version. Copies kept in `Documents\GitHub` by
+  GitHub Desktop can fall behind: Hearth checks them when you open My apps, and **Update
+  all** (or **Update** on a card) brings them up to date. A copy with changes of your own in
+  it is never overwritten. **Check for updates** looks straight away, for Hearth itself too.
+* **Add ▾** finds programs in `Documents\GitHub`, or adds any program or web page.
+* The **⋯** menu also renames a card or takes it off the list. That never touches the app
+  itself, and **Add ▾ → Put back the ones I took off** undoes it.
 
 ## Adding your own tool
 

@@ -564,6 +564,10 @@ def _run(work: str, out: str) -> int:
         from .selftest_mail import mail_checks
         mail_checks(mail, window, work, check, pump, wait_for, shot, expected)
 
+    # ------------------------------------------------------------ my apps
+    from .selftest_myapps import myapps_checks
+    myapps_checks(window, work, check, wait_for, shot)
+
     window.open_app("home")
     pump(0.2)
     window.close()
