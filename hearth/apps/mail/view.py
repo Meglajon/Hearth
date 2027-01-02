@@ -18,13 +18,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QHBoxL
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 from ...core.job import Job
+from ...core.layout import ElidedLabel, flow_bar
 from ...core.paths import documents_dir
 from ...core.text import escape_html
 from . import classify as C
 from .classify import Classifier, Msg
 from .compose import Draft
 from .imap_client import (GmailClient, MailError, attachments_from_raw, gmail_link,
-                          since_date)
+                          since_date, unique_path)
 from .rules import load_user_rules
 from .store import LABELS_KNOWN, MailStore
 from .sync import PREVIEW_CATEGORIES, run_sync
@@ -100,19 +101,14 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        bar = QWidget()
-        bar.setObjectName("toolbar")
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(8, 6, 8, 6)
+        bar, row = flow_bar("toolbar")          # wraps on a small screen
         self.connect_btn = QPushButton("Connect to Gmail…")
         self.connect_btn.setObjectName("primary")
         self.sync_btn = QPushButton("Sync now")
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setVisible(False)
-        self.account_label = QLabel("")
+        self.account_label = ElidedLabel("", max_width=640, min_width=160)
         self.account_label.setObjectName("muted")
-        self.account_label.setWordWrap(True)      # a long status mustn't widen the window
-        self.account_label.setMinimumWidth(160)
         self.progress = QProgressBar()
         self.progress.setFixedWidth(180)
         self.progress.setVisible(False)
@@ -128,7 +124,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         row.addWidget(self.connect_btn)
         row.addWidget(self.sync_btn)
         row.addWidget(self.stop_btn)
-        row.addWidget(self.account_label, 1)
+        row.addWidget(self.account_label)
         row.addWidget(self.progress)
         row.addWidget(self.hide_promos)
         row.addWidget(self.search)
@@ -152,6 +148,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         self.act_del_cat = rules_menu.addAction("Delete the selected (custom) category")
         self.rules_btn.setMenu(rules_menu)
         lcol.addWidget(self.rules_btn)
+        lcol.addWidget(self._build_storage_button())
         split.addWidget(left)
 
         right = QSplitter(Qt.Orientation.Vertical)
@@ -535,6 +532,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         self.settings.set("your_name", dlg.your_name.text().strip())
         self.settings.set("signature", dlg.signature.toPlainText().rstrip())
         self._stop_mailbox()                    # it was signed in with the old details
+        self._drop_storage_window()             # ...and so was this
         if new_address.lower() != self.address.lower():
             self.address = new_address
             self.settings.set("address", new_address)
@@ -724,7 +722,7 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         saved = []
         try:
             for name, data in attachments_from_raw(raw):
-                path = _unique(os.path.join(folder, f"{stamp} {name}"))
+                path = unique_path(os.path.join(folder, f"{stamp} {name}"))
                 with open(path, "wb") as f:
                     f.write(data)
                 saved.append(path)
@@ -750,16 +748,6 @@ class MailWidget(ClientMixin, SortingMixin, QWidget):
         if self.store is not None:
             self.store.close()
 
-
-
-def _unique(path: str) -> str:
-    if not os.path.exists(path):
-        return path
-    stem, ext = os.path.splitext(path)
-    n = 2
-    while os.path.exists(f"{stem} ({n}){ext}"):
-        n += 1
-    return f"{stem} ({n}){ext}"
 
 
 def _remove_if_empty(folder: str) -> None:

@@ -10,7 +10,7 @@ self-contained "sub-app" you can add to over time. It ships with these:
 | **Photos** | Very fast photo and video browser with a timestamp "power filter" for clearing out work photos, plus finding and naming the people in your photos, video playback, duplicate finding and photo-book folders. |
 | **Mail** | A simple Gmail client - read, write, reply, forward, archive - that also sorts email into categories and pulls out your latest insurance documents, subscriptions and regular bills. |
 | **3D printing** | Opens Workbench, which prepares designs for a Tronxy XY-2 Pro printer and fills its SD card, and keeps a library of every part so that it can be printed again. |
-| **My apps** | Opens your other programs, games and web pages from one place. |
+| **My apps** | Opens your games, programs and web pages, and keeps them up to date, from one place. |
 
 Everything runs on this computer. Nothing is uploaded anywhere.
 
@@ -415,6 +415,25 @@ new email by itself every five minutes while it's open (or click **Sync now**).
 * Made a mistake? **Ctrl+Z** undoes the last archive, delete, read mark or star.
 * Changes go to Gmail straight away, so your phone and the Gmail website agree.
 
+### Freeing up space
+
+Google gives one allowance to Gmail, Google Photos and Drive together. **🧹 Free up
+space…** (bottom left in Mail) helps you clear it.
+
+* **Email** - pick **Emails with photos**, **Emails with videos**, **Big emails** or
+  **Marketing over a year old** and click **Find**. It searches your whole mailbox, not
+  just the period Hearth downloads, and lists the biggest first.
+  * **Save attachments…** saves the photos and other files in the selected emails to a
+    folder. Do this first for anything you want to keep.
+  * **Move to Bin…** moves the selected emails to Gmail's Bin, after asking. The whole
+    email goes, not just its photos. The space comes back when the Bin is emptied: by
+    itself after 30 days, or straight away with **Open Gmail's Bin**.
+* **Google Photos** - Google doesn't let other programs delete from Google Photos, so
+  Hearth opens the right pages and gives the steps, starting with getting a copy.
+  Deleting there can also delete photos from your phone.
+* **Google Drive** - opens Drive's list of files, biggest first. Hearth's app password
+  can't open Drive itself.
+
 ### Keys (in the email list)
 
 | Key | Does |
@@ -458,18 +477,38 @@ so there is nothing else to install except the free
 * **Print again** opens Workbench with that part's print file ready for the SD card.
   **Open** loads its design, to change the size or settings; the new settings are kept as
   another version of the same part.
+* Two parts come with it: the Celtic heart, and a stand that lets you work a 2024 Mac mini's
+  power button by pressing down on the Mac
+  ([gijsmans' design](https://www.thingiverse.com/thing:6826809), CC BY-SA).
+* **Find designs** opens Thingiverse, Printables or MakerWorld in a window of its own, looking
+  for whatever you typed. Press the site's own Download button and the design goes straight into
+  the parts library, with its picture and a link back to its page. **Get ready to print** then
+  opens it in Workbench. If a download has several pieces, you tick the ones to keep. Ready-made
+  print files are turned away, because they were made for other people's printers.
+* The first time, Find designs fetches a web browser part (about 125 MB). Sign in to a site
+  there if it asks: Hearth keeps you signed in, and doesn't read or save the password. Google won't allow
+  its own sign-in button inside other programs, so use an email address and password.
 * The library is ordinary files in `Documents\Tronxy Workbench\Library`, so it can be
   backed up. Removing a part moves it to a `Removed` folder there.
 * Closing Hearth doesn't close Workbench. Closing Workbench's window does.
 
 ## My apps
 
-A card for each of your other apps, with a button to open it.
+All your games, apps and programs in one place, in groups, each with a card to open it.
 
-* **Find my apps** looks in `Documents\GitHub` for programs that can be started, and at your
-  GitHub account for projects with a web page. Tick the ones you want.
-* **Add a program…** and **Add a web page…** add anything else.
-* The **⋯** menu renames a card or takes it off the list. That never touches the app itself.
+* **Your own web apps and games** come from the list on your GitHub home page
+  (`meglajon.github.io`), with the same names, pictures and groups. Add one there and it
+  turns up here by itself.
+* **Open** gives each web app a window of its own, using your usual browser so that saved
+  games are still there. (Firefox can't do that, so it uses a tab.) The **⋯** menu can open
+  it in a browser tab, or open the copy on this computer.
+* **Updates**: web apps are always the newest version. Copies kept in `Documents\GitHub` by
+  GitHub Desktop can fall behind: Hearth checks them when you open My apps, and **Update
+  all** (or **Update** on a card) brings them up to date. A copy with changes of your own in
+  it is never overwritten. **Check for updates** looks straight away, for Hearth itself too.
+* **Add ▾** finds programs in `Documents\GitHub`, or adds any program or web page.
+* The **⋯** menu also renames a card or takes it off the list. That never touches the app
+  itself, and **Add ▾ → Put back the ones I took off** undoes it.
 
 ## Adding your own tool
 
@@ -490,8 +529,9 @@ hearth/
     photos/         meta.py filters.py dupes.py ops.py   <- logic, no GUI, unit-tested
                     grid.py panels.py viewer.py thumbs.py view.py  <- screens
     mail/           classify.py rules.py imap_client.py smtp_client.py sync.py store.py
-                    compose.py drafts.py reading.py   <- logic, no GUI, unit-tested
-                    view.py view_client.py compose_window.py mailbox.py  <- screens
+                    compose.py drafts.py reading.py storage.py   <- logic, no GUI, unit-tested
+                    view.py view_client.py compose_window.py mailbox.py
+                    storage_window.py  <- screens
     _template/      starting point for a new tool
 tests/              run with:  .venv\Scripts\python -m pytest tests
 ```

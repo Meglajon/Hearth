@@ -27,7 +27,7 @@ from library import Library  # noqa: E402
 import testmodels  # noqa: E402
 from printer import Printer, note  # noqa: E402
 
-VERSION = "1.13"
+VERSION = "1.15"
 PORT = int(os.environ.get("WORKBENCH_PORT", "8757"))
 TOKEN = os.environ.get("WORKBENCH_TOKEN") or secrets.token_urlsafe(24)
 HOME = Path(os.environ.get("WORKBENCH_HOME") or Path.home() / "Documents" / "Tronxy Workbench")
@@ -121,13 +121,14 @@ def as_stl(src):
     return dst
 
 
-def unpack_zip(data):
-    """Thingiverse and friends hand out ZIPs. Keep the designs inside, ignore the pictures and text."""
+def unpack_zip(data, only=None):
+    """Thingiverse and friends hand out ZIPs. Keep the designs inside, ignore the pictures and text.
+    `only` limits it to those files, by their full names in the ZIP."""
     names = []
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             items = [i for i in z.infolist() if not i.is_dir() and Path(i.filename).suffix.lower() in MODEL_TYPES
-                     and "__MACOSX" not in i.filename][:60]
+                     and "__MACOSX" not in i.filename and (only is None or i.filename in only)][:60]
             if sum(i.file_size for i in items) > 2 * MAX_UPLOAD:
                 raise Problem("The designs in that ZIP are too big to unpack here. Extract it in Windows and open one at a time.")
             for i in items:
@@ -142,6 +143,53 @@ def unpack_zip(data):
     if not names:
         raise Problem("There are no 3D designs in that ZIP.")
     return names
+
+
+def keep_design(name, data):
+    """Put a design file in the Designs folder, unless the same one is there. Returns its path."""
+    same = DESIGNS / name
+    p = same if same.is_file() and same.read_bytes() == data else free_name(DESIGNS, name)
+    p.write_bytes(data)
+    try:
+        as_stl(p)
+    except Exception:
+        p.unlink(missing_ok=True)
+        raise
+    return p
+
+
+def add_downloads(request):
+    """Put a file Hearth has downloaded into the parts library. Returns the parts added, and a
+    sentence about any that couldn't be."""
+    src = Path(request["file"])
+    title = str(request.get("name") or src.stem).strip()
+    picture = Path(request["picture"]).read_bytes() if request.get("picture") else b""
+    if src.suffix.lower() == ".zip":
+        names = unpack_zip(src.read_bytes(), request.get("only"))
+    elif src.suffix.lower() in MODEL_TYPES:
+        names = [keep_design(clean_file_name(src.name), src.read_bytes()).name]
+    else:
+        raise Problem("That isn't a 3D design. Use STL, 3MF, OBJ, STEP or a ZIP of them.")
+    parts, problem = [], ""
+    for name in names:
+        label = title if len(names) == 1 else f"{title[:50]}: {Path(name).stem}"
+        try:
+            pid = library.add_design(label, as_stl(DESIGNS / name).read_bytes(), str(request.get("source") or ""), picture)
+            parts.append({"id": pid, "name": library.read(pid)["name"]})
+        except (Problem, ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
+            problem = f"{name}: {e}"
+    if not parts:
+        raise Problem(problem or "Nothing in that download could be used.")
+    return {"parts": parts, "problem": problem}
+
+
+def add_command(request_file):
+    """`server.py add <file>`: used by Hearth. The answer is one line of JSON, and no window opens."""
+    try:
+        answer = add_downloads(json.loads(Path(request_file).read_text(encoding="utf-8")))
+    except (Problem, ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
+        answer = {"parts": [], "problem": str(e)}
+    print(json.dumps(answer))
 
 
 def list_designs():
@@ -376,15 +424,7 @@ class Handler(BaseHTTPRequestHandler):
             elif ext == ".zip":
                 self._send(200, {"kind": "zip", "names": unpack_zip(data)})
             elif ext in MODEL_TYPES:
-                same = DESIGNS / name
-                p = same if same.is_file() and same.read_bytes() == data else free_name(DESIGNS, name)
-                p.write_bytes(data)
-                try:
-                    as_stl(p)
-                except Exception:
-                    p.unlink(missing_ok=True)
-                    raise
-                self._send(200, {"kind": "design", "name": p.name})
+                self._send(200, {"kind": "design", "name": keep_design(name, data).name})
             else:
                 raise Problem(f"Cannot open {ext or 'that'} files. Use STL, 3MF, OBJ, STEP, ZIP or G-code.")
         elif path == "/api/slice":
@@ -550,6 +590,9 @@ def main():
     for p in (DESIGNS, PRINTS, WORK):
         p.mkdir(parents=True, exist_ok=True)
     library.add_starters(HERE / "starter")
+    if len(sys.argv) == 3 and sys.argv[1] == "add":
+        add_command(sys.argv[2])
+        return
     where = sys.argv[1] if len(sys.argv) > 1 and re.fullmatch(r"(library|part=[a-z0-9-]+|again=[a-z0-9-]+)", sys.argv[1]) else ""
     url = f"http://127.0.0.1:{PORT}/" + (f"#{where}" if where else "")
     try:

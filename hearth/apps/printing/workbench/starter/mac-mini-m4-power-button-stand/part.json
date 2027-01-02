@@ -1,0 +1,44 @@
+{
+  "id": "mac-mini-m4-power-button-stand",
+  "name": "Mac mini M4 power button stand",
+  "mark": "da6fe770d869fe23",
+  "created": "2026-12-30T11:49:27",
+  "notes": "Only for the small 2024 Mac mini (12.7 cm square). Peel off the brim. Push the four feet up through the ends of the cross, with the tallest one at the corner under the power button, and put the round cap on top of it. Clip the cross into the vents, then press down on that corner of the Mac. PLA can sag in time and hold the button down: if it does, print it in PETG. Design by gijsmans, CC BY-SA.",
+  "source": "https://www.thingiverse.com/thing:6826809",
+  "model": true,
+  "versions": [
+    {
+      "v": 1,
+      "settings": {
+        "material": "PLA",
+        "quality": "standard",
+        "pace": "careful",
+        "strength": "strong",
+        "supports": "none",
+        "brim": true,
+        "nozzle_shift": 0
+      },
+      "placement": {
+        "quat": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": 100,
+        "copies": 1
+      },
+      "gcode": "v1.gcode",
+      "prints": [],
+      "result": "",
+      "facts": {
+        "time": "1h 50m 44s",
+        "grams": "10.93",
+        "height": 12.04,
+        "layers": 59,
+        "cost": "0.20"
+      }
+    }
+  ],
+  "updated": "2026-12-30T11:49:27"
+}

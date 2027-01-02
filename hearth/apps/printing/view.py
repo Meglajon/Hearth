@@ -1,4 +1,5 @@
-"""The 3D printing screen: open Workbench, and a card for every part in the library."""
+"""The 3D printing screen: open Workbench, and a card for every part in the library. Finding
+designs on the web has a window of its own: find_window.py."""
 from __future__ import annotations
 
 import logging
@@ -9,7 +10,7 @@ from typing import List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from ...core.job import Job
@@ -69,7 +70,7 @@ class PrintingWidget(QWidget):
         title = QLabel("3D printing")
         title.setObjectName("h1")
         intro = QLabel("Workbench prepares designs, fills the printer's SD card and holds the manual. "
-                       "Every part you prepare is kept below, so you can print it again.")
+                       "Every part you prepare, or download from Find designs, is kept below.")
         intro.setObjectName("muted")
         intro.setWordWrap(True)
         self.open_button = QPushButton("Open Workbench")
@@ -77,9 +78,21 @@ class PrintingWidget(QWidget):
         self.folder_button = QPushButton("Open library folder")
         self.folder_button.setToolTip("The designs and print files, as ordinary files in Documents.")
         buttons = QHBoxLayout()
-        buttons.addWidget(self.open_button)
-        buttons.addWidget(self.folder_button)
+        for button in (self.open_button, self.folder_button):
+            buttons.addWidget(button)
         buttons.addStretch(1)
+        find_heading = QLabel("Find something to print")
+        find_heading.setObjectName("h2")
+        self.find_words = QLineEdit()
+        self.find_words.setPlaceholderText("Such as: cable clip, plant pot, drawer divider")
+        self.find_words.setMaximumWidth(420)
+        self.find_button = QPushButton("Find designs")
+        self.find_button.setToolTip("Browse Thingiverse, Printables or MakerWorld. What you download there "
+                                    "goes straight into your parts library.")
+        find_row = QHBoxLayout()
+        find_row.addWidget(self.find_words, 1)
+        find_row.addWidget(self.find_button)
+        find_row.addStretch(1)
         heading = QLabel("Parts library")
         heading.setObjectName("h2")
         self.empty = QLabel("Nothing here yet. Open Workbench: the first parts appear once it has started.")
@@ -92,12 +105,17 @@ class PrintingWidget(QWidget):
             column.addWidget(piece)
         column.addLayout(buttons)
         column.addSpacing(8)
+        column.addWidget(find_heading)
+        column.addLayout(find_row)
+        column.addSpacing(8)
         for piece in (heading, self.empty, self.cards):
             column.addWidget(piece)
         column.addStretch(1)
 
     def _wire(self) -> None:
         self.open_button.clicked.connect(lambda: self.open_workbench())
+        self.find_button.clicked.connect(self.open_find)
+        self.find_words.returnPressed.connect(self.open_find)
         self.folder_button.clicked.connect(self.open_folder)
         self.look_again = QTimer(self)          # Workbench may have added something
         self.look_again.setInterval(LOOK_AGAIN_MS)
@@ -166,6 +184,14 @@ class PrintingWidget(QWidget):
         return card
 
     def _card_buttons(self, part: Part) -> QHBoxLayout:
+        if not part.is_prepared:
+            ready = QPushButton("Get ready to print")
+            ready.setObjectName("primary")
+            ready.setToolTip("Opens the design in Workbench, to choose its size and settings.")
+            ready.clicked.connect(lambda: self.open_workbench(f"part={part.id}"))
+            row = QHBoxLayout()
+            row.addWidget(ready, 1)
+            return row
         again = QPushButton("Print again")
         again.setObjectName("primary")
         again.setToolTip("Opens Workbench ready to put this part on the SD card, with the same settings.")
@@ -201,6 +227,17 @@ class PrintingWidget(QWidget):
         QMessageBox.warning(self, "3D printing", "Workbench couldn't start. Close Hearth and open it again. "
                             "If it still won't, the reason is in workbench-output.txt in this folder:\n"
                             f"{self.ctx.data_dir}")
+
+    def open_find(self) -> None:
+        """Open the Find designs window, looking for what's typed."""
+        try:
+            parts.start_find_window(sys.executable, self.find_words.text().strip())
+        except OSError:
+            log.exception("Couldn't open Find designs")
+            QMessageBox.warning(self, "3D printing", "Find designs couldn't open. Close Hearth, open it "
+                                "again and have another go.")
+            return
+        self.ctx.set_status("Opening Find designs in its own window…")
 
     def open_folder(self) -> None:
         """Show the library in File Explorer."""

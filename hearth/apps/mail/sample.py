@@ -37,6 +37,9 @@ class FakeImap:
         self.readonly = readonly
         return "OK", [str(len(self.messages)).encode()]
 
+    def getquotaroot(self, _folder):
+        return "OK", [[b'"[Gmail]/All Mail" ""'], [b'"" (STORAGE 12582912 15728640)']]
+
     def uid(self, cmd, *args):
         self.calls.append((cmd, args))
         if cmd == "SEARCH":
@@ -50,7 +53,8 @@ class FakeImap:
     def _search(self, args) -> tuple:
         if args[0] == "SINCE":
             return "OK", [" ".join(str(u) for u in sorted(self.messages)).encode()]
-        wanted = [u for u, m in self.messages.items() if "has:attachment" in args[1] and m.has_att]
+        wanted = [u for u, m in self.messages.items() if m.has_att and
+                  ("has:attachment" in args[1] or ("filename:jpg" in args[1] and b".jpg" in m.raw))]
         return "OK", [" ".join(str(u) for u in wanted).encode()]
 
     def _state(self, uid: int) -> bytes:
@@ -144,7 +148,7 @@ def sample_mailbox(now: Optional[datetime] = None) -> Dict[int, FakeMessage]:
         (904, "Old Club <news@club.example>", ME, "Club newsletter",
          "Nothing much happened.\n", now - 9 * day, None, {SEEN}, []),
         (905, f"Me <{ME}>", "Ann Smith <ann@example.org>", "Re: Holiday photos",
-         "Here they are!\n", now - 5 * day, None, {SEEN}, [SENT]),
+         "Here they are!\n", now - 5 * day, ("Beach.jpg", b"\xff\xd8 self-test"), {SEEN}, [SENT]),
     ]
     out = {}
     for uid, sender, to, subject, text, when, attachment, flags, labels in specs:

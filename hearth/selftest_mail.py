@@ -150,12 +150,13 @@ def _sync_checks(mail, window, work, check, pump, wait_for, shot, expected) -> N
         check("mail: email deleted in Gmail disappears here", 1 not in mail.by_uid,
               f"{len(mail.by_uid)} left")
         check("mail: sync leaves the screen ready", not mail.progress.isVisible()
-              and mail.sync_btn.isEnabled() and "last synced" in mail.account_label.text(),
-              mail.account_label.text())
+              and mail.sync_btn.isEnabled() and "last synced" in mail.account_label.full_text(),
+              mail.account_label.full_text())
         if m is None:
             return
         _client_checks(mail, window, imap, smtp, check, pump, wait_for, shot, INBOX, SEEN)
         _attachment_checks(mail, m, work, check, wait_for)
+        _storage_checks(mail, check, wait_for, shot)
 
         # Gmail unreachable: a clear message, and the screen recovers
         view_mod.GmailClient = lambda a, p: GmailClient(a, p, host="127.0.0.1", port=9)
@@ -167,6 +168,7 @@ def _sync_checks(mail, window, work, check, pump, wait_for, shot, expected) -> N
         check("mail: connection failure is reported and recovered from",
               "Gmail" not in expected and mail.sync_btn.isEnabled() and not mail.progress.isVisible())
     finally:
+        mail.password = ""              # so a later background check can't try the real Gmail
         view_mod.GmailClient, smtp_client.send_message = real_client, real_send
 
 
@@ -216,6 +218,23 @@ def _client_checks(mail, window, imap, smtp, check, pump, wait_for, shot, INBOX,
     mail.undo()
     ok = wait_for(lambda: INBOX in imap.messages[902].labels, 20)
     check("mail: undo archive", ok)
+
+
+def _storage_checks(mail, check, wait_for, shot) -> None:
+    """The Free up space window finds emails and shows how full the account is."""
+    mail.open_storage()
+    window = mail.storage_window
+    window.find()
+    ok = wait_for(lambda: window.job is None, 20)
+    check("mail: free up space finds photo emails", ok and window.model.rowCount() == 1
+          and "80%" in window.usage_label.text(), window.status.text())
+    window.table.selectAll()
+    shot(window, "8d_mail_free_up_space.png")
+    window.tabs.setCurrentIndex(1)
+    shot(window, "8e_mail_google_photos.png")
+    window.tabs.setCurrentIndex(2)
+    shot(window, "8f_mail_google_drive.png")
+    window.close()
 
 
 def _attachment_checks(mail, m, work, check, wait_for) -> None:

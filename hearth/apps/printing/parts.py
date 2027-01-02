@@ -1,8 +1,9 @@
-"""Reading the parts library that Workbench keeps, and starting Workbench. No Qt here.
+"""Reading the parts library that Workbench keeps, and starting Workbench and the Find designs
+window. No Qt here.
 
 Each part is a folder in Documents/Tronxy Workbench/Library holding part.json, the design
 (model.stl), a print file for each set of settings, and a picture. Workbench does all the
-writing; see workbench/library.py for the format.
+writing, even of designs downloaded in Hearth (see finds.py); see workbench/library.py for the format.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from ...core.paths import documents_dir
-from ...core.taskbar import console_python_for
+from ...core.taskbar import console_python_for, hearth_folder, pythonw_for
 
 SERVER = Path(__file__).with_name("workbench") / "server.py"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)     # no black box flashing up
@@ -32,6 +33,7 @@ class Part:
     result: str = ""                    # "good", "bad" or "" for not said, of the last print
     has_design: bool = True             # False when only a ready-made print file was loaded
     picture: Optional[Path] = None
+    is_prepared: bool = True            # False when it has only been downloaded so far
 
 
 def library_dir() -> Path:
@@ -57,11 +59,14 @@ def _part(folder: Path, data: dict) -> Part:
     picture = folder / "picture.png"
     return Part(id=folder.name, name=str(data["name"]), times_printed=len(prints),
                 last_printed=prints[-1][0] if prints else None, result=prints[-1][1] if prints else "",
-                has_design=bool(data.get("model")), picture=picture if picture.is_file() else None)
+                has_design=bool(data.get("model")), picture=picture if picture.is_file() else None,
+                is_prepared=bool(data["versions"]))
 
 
 def describe(part: Part) -> str:
     """'Printed twice, last on 29 Dec 2026. Came out well.'"""
+    if not part.is_prepared:
+        return "Downloaded, not prepared yet"
     if part.last_printed is None:
         return "Not printed yet"
     day = f"{part.last_printed.day} {part.last_printed:%b %Y}"
@@ -85,3 +90,10 @@ def start_workbench(executable: str, log_dir: Path, where: str = "") -> subproce
                                 stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                                 creationflags=_NO_WINDOW,
                                 env={**os.environ, "WORKBENCH_LOGS": str(log_dir)})
+
+
+def start_find_window(executable: str, words: str = "") -> subprocess.Popen:
+    """Open the Find designs window, looking for `words`. If it's already open it comes to
+    the front instead."""
+    return subprocess.Popen([pythonw_for(executable), "-m", "hearth.apps.printing.find_window", words],
+                            cwd=hearth_folder())

@@ -2,11 +2,46 @@
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _use_real_letters() -> None:
+    """Give the hidden test screen Windows' own font. Without one every letter is drawn as a
+    wide box, and nothing seems to fit. Just the one font: loading them all takes seconds."""
+    fonts = Path(tempfile.gettempdir()) / "hearth-test-fonts"
+    fonts.mkdir(exist_ok=True)
+    for name in ("segoeui.ttf", "segoeuib.ttf"):
+        source = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / name
+        if source.exists() and not (fonts / name).exists():
+            shutil.copy(source, fonts / name)
+    os.environ.setdefault("QT_QPA_FONTDIR", str(fonts))
+
+
+if os.name == "nt":
+    _use_real_letters()
+
+
+def _allow_web_pages() -> None:
+    """As the real Hearth does: web pages can only be shown if this is set before the app exists."""
+    from PySide6.QtCore import QCoreApplication, Qt
+
+    if QCoreApplication.instance() is None:
+        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _web_pages_allowed():
+    try:
+        _allow_web_pages()
+    except ImportError:
+        pass                            # no Qt here: the tests that need it are skipped
 
 
 @pytest.fixture(scope="module")

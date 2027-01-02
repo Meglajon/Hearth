@@ -108,7 +108,9 @@ class _Link:
         """Open an existing shortcut file."""
         file = self._as(_IID_PERSIST_FILE)
         try:
-            _check(taskbar.com_method(file, _LOAD, ctypes.c_wchar_p, ctypes.c_uint32)(str(path), 0))   # 0: just to read
+            just_read = 0
+            _check(taskbar.com_method(file, _LOAD, ctypes.c_wchar_p, ctypes.c_uint32)(
+                str(path), just_read))
         finally:
             taskbar.com_method(file, taskbar.RELEASE)()
 

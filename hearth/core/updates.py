@@ -11,7 +11,6 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import sys
 import urllib.request
 import zipfile
@@ -19,7 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, List, Optional, Tuple
 
-from .. import __version__
+from .. import APP_NAME, __version__
+from .gitcopy import UpdateError, pull, run_quietly
 from .taskbar import console_python_for
 
 log = logging.getLogger("hearth")
@@ -31,15 +31,8 @@ CHANGES_URL = f"https://api.github.com/repos/{REPOSITORY}/commits?sha={BRANCH}&p
 ZIP_URL = f"https://codeload.github.com/{REPOSITORY}/zip/refs/heads/{BRANCH}"
 WAIT_SECONDS = 20                   # for a web page to start answering
 LARGEST_DOWNLOAD = 300 << 20        # bytes; Hearth itself is a small fraction of this
-_PULL_BY_HAND = ("This copy of Hearth couldn't be updated from here. Open GitHub Desktop, choose Hearth "
-                 "and press Pull origin to see why.")
-_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)     # no black box flashing up
 
 Fetch = Callable[[str], bytes]
-
-
-class UpdateError(Exception):
-    """An update that couldn't be done, worded for the user."""
 
 
 @dataclass(frozen=True)
@@ -119,36 +112,11 @@ def install(folder: Path, backup: Path, get: Fetch = fetch) -> None:
         if git is None:
             raise UpdateError("This copy of Hearth belongs to GitHub Desktop. Open GitHub Desktop, "
                               "choose Hearth and press Pull origin, then restart Hearth.")
-        _pull(folder, git)
+        pull(folder, git, APP_NAME, only_branch=BRANCH)
     else:
         install_zip(folder, backup, get(ZIP_URL))
     if wanted.exists() and wanted.read_bytes() != before:
         _install_libraries(folder)
-
-
-def _run(command: List[str], folder: Path) -> subprocess.CompletedProcess:
-    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}    # never wait for a password
-    return subprocess.run(command, cwd=folder, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", creationflags=_NO_WINDOW, env=environment, timeout=900)
-
-
-def _pull(folder: Path, git: str) -> None:
-    """Update a copy made with Git, refusing rather than overwriting anyone's changes."""
-    asked = _run([git, "rev-parse", "--abbrev-ref", "HEAD"], folder)
-    branch = asked.stdout.strip()
-    if asked.returncode != 0:
-        log.error("git can't read this copy: %s", asked.stderr)
-        raise UpdateError(_PULL_BY_HAND)
-    if branch != BRANCH:
-        raise UpdateError(f"This copy of Hearth is on the branch \"{branch}\", not \"{BRANCH}\". "
-                          f"Switch to {BRANCH} in GitHub Desktop, then try again.")
-    if _run([git, "status", "--porcelain", "--untracked-files=no"], folder).stdout.strip():
-        raise UpdateError("Some of Hearth's own files have been changed on this computer, and "
-                          "updating would overwrite them. Look at the Changes tab in GitHub Desktop.")
-    result = _run([git, "pull", "--ff-only", "origin", BRANCH], folder)
-    if result.returncode != 0:
-        log.error("git pull failed: %s", result.stderr)
-        raise UpdateError(_PULL_BY_HAND)
 
 
 def install_zip(folder: Path, backup: Path, data: bytes) -> None:
@@ -209,8 +177,8 @@ def _put_back(folder: Path, backup: Path, done: List[str]) -> None:
 
 def _install_libraries(folder: Path) -> None:
     """Install anything new that requirements.txt asks for, into Hearth's own Python."""
-    result = _run([console_python_for(sys.executable), "-m", "pip", "install", "-r", "requirements.txt",
-                   "--disable-pip-version-check"], folder)
+    result = run_quietly([console_python_for(sys.executable), "-m", "pip", "install", "-r", "requirements.txt",
+                          "--disable-pip-version-check"], folder)
     if result.returncode != 0:
         log.error("pip failed: %s", result.stderr[-4000:])
         raise UpdateError("Hearth was updated, but a library it needs couldn't be downloaded. Close "
