@@ -79,11 +79,12 @@ class SiteBrowser(QWidget):
     """The web page itself. Emits `caught` with each design downloaded."""
 
     caught = Signal(object)             # a finds.Download
-    told = Signal(str)                  # something to tell the user
+    told = Signal(str)                  # something to tell the user; "" for the usual tip
 
     def __init__(self, data_dir: Path, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self._pictures: Dict[str, _Catch] = {}
+        self._was_checking = False
         # a profile of Hearth's own, so that signing in to a site lasts
         self.profile = QWebEngineProfile("design-sites", self)
         self.profile.setPersistentStoragePath(str(data_dir / "sites"))
@@ -96,6 +97,7 @@ class SiteBrowser(QWidget):
         # every such link is asked about, and _Page turns them all down with a word of advice
         self.page.settings().setUnknownUrlSchemePolicy(
             QWebEngineSettings.UnknownUrlSchemePolicy.AllowAllUnknownUrlSchemes)
+        self.page.titleChanged.connect(self._title_changed)
         self.view.setPage(self.page)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -108,6 +110,15 @@ class SiteBrowser(QWidget):
     def address(self) -> str:
         """The web address showing now."""
         return self.view.url().toString()
+
+    def _title_changed(self, title: str) -> None:
+        if finds.is_checking_visitor(title):
+            self.told.emit("This site is checking that you're a person. If that doesn't clear in a few "
+                           "seconds, press Open in my browser, or choose Thingiverse.")
+            self._was_checking = True
+        elif self._was_checking:
+            self._was_checking = False
+            self.told.emit("")
 
     # ===== catching downloads
     def _download_asked(self, request: QWebEngineDownloadRequest) -> None:

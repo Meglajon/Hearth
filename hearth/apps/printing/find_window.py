@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from typing import List, Optional
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -31,6 +32,7 @@ log = logging.getLogger("hearth.printing")
 
 MEETING_PLACE = "hearth-find-designs"   # where a second copy finds the first
 ANSWER_MS = 500                         # a first copy answers well within this
+HEARD_MS = 3000                         # but it may be busy drawing a page before it reads
 
 
 def pass_on(words: str, place: str = MEETING_PLACE) -> bool:
@@ -43,6 +45,7 @@ def pass_on(words: str, place: str = MEETING_PLACE) -> bool:
     taskbar.let_another_window_forward()
     socket.write(words.encode("utf-8") + b"\n")
     socket.waitForBytesWritten(ANSWER_MS)
+    socket.waitForReadyRead(HEARD_MS)       # leaving before it's read would lose it on Windows
     socket.disconnectFromServer()
     return True
 
@@ -62,14 +65,18 @@ class Doorbell(QObject):
         self.server.newConnection.connect(self._answer)
 
     def _answer(self) -> None:
-        """Read one caller's words and let it go, all at once: callers send a line and leave, and
-        keeping them around to hear from later has crashed Qt."""
+        """Read one caller's words, say so and let it go, all at once: keeping callers around to
+        hear from later has crashed Qt."""
         socket = self.server.nextPendingConnection()
         if socket is None:
             return
-        if not socket.canReadLine():
-            socket.waitForReadyRead(ANSWER_MS)
+        deadline = time.monotonic() + ANSWER_MS / 1000
+        while not socket.canReadLine() and time.monotonic() < deadline:
+            if not socket.waitForReadyRead(50):     # on Windows this can give up too soon
+                time.sleep(0.01)
         words = bytes(socket.readLine()).decode("utf-8", "replace").strip()
+        socket.write(b"heard\n")
+        socket.waitForBytesWritten(ANSWER_MS)
         socket.close()
         delete(socket)
         self.rung.emit(words)

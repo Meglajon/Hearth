@@ -488,6 +488,8 @@ so there is nothing else to install except the free
 * The first time, Find designs fetches a web browser part (about 125 MB). Sign in to a site
   there if it asks: Hearth keeps you signed in, and doesn't read or save the password. Google won't allow
   its own sign-in button inside other programs, so use an email address and password.
+  Printables and MakerWorld may insist on checking that you're a person, and not let you past in
+  this window. If so, press **Open in my browser**, download there, and drop the file on Workbench.
 * The library is ordinary files in `Documents\Tronxy Workbench\Library`, so it can be
   backed up. Removing a part moves it to a `Removed` folder there.
 * Closing Hearth doesn't close Workbench. Closing Workbench's window does.

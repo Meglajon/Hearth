@@ -39,6 +39,11 @@ def test_names_come_from_page_titles(title, name):
     assert finds.name_from_title(title) == name
 
 
+def test_a_visitor_check_is_recognised():
+    assert finds.is_checking_visitor("Just a moment...")
+    assert not finds.is_checking_visitor("Cable clip - Thingiverse")
+
+
 def test_only_designs_are_wanted():
     assert finds.refusal("clip.STL") == "" and finds.refusal("files.zip") == ""
     assert "someone else's printer" in finds.refusal("clip.gcode")
@@ -239,7 +244,10 @@ def test_a_second_copy_hands_over_to_the_first(app):
     assert not pass_on("clip", place)
     bell, heard = Doorbell(place=place), []
     bell.rung.connect(heard.append)
-    assert pass_on("cable clip", place) and pass_on("", place)
+    for words in ("cable clip", ""):
+        caller = threading.Thread(target=pass_on, args=(words, place))     # really another program
+        caller.start()
+        assert wait_for(app, lambda: not caller.is_alive())
     assert wait_for(app, lambda: len(heard) == 2)
     assert heard == ["cable clip", ""]
     bell.server.close()
