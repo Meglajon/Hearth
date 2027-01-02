@@ -88,6 +88,11 @@ def refusal(filename: str) -> str:
     return f"{filename} isn't a 3D design, so it wasn't downloaded. Look for an STL or 3MF file."
 
 
+def is_checking_visitor(title: str) -> bool:
+    """Whether a page, going by its title, is a "prove you're a person" check and not the site."""
+    return title.strip().lower().startswith(("just a moment", "attention required"))
+
+
 def name_from_title(title: str) -> str:
     """A design's name from its page's title, without the site's name, sales words or author."""
     name = re.split(r"\s+\|\s+|\s+[-–]\s+(?=(?:Thingiverse|MakerWorld|Printables|Free 3D)\b)", title)[0]

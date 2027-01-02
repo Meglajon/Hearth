@@ -172,7 +172,7 @@ class FindDesigns(QWidget):
 
     # ===== the strip
     def _say(self, message: str, part_id: str = "") -> None:
-        self.message.setText(message)
+        self.message.setText(message or TIP)
         self.last_part = part_id
         self.part_button.setVisible(bool(part_id))
 
