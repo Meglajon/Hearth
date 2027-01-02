@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from typing import List, Optional
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -69,8 +70,10 @@ class Doorbell(QObject):
         socket = self.server.nextPendingConnection()
         if socket is None:
             return
-        if not socket.canReadLine():
-            socket.waitForReadyRead(ANSWER_MS)
+        deadline = time.monotonic() + ANSWER_MS / 1000
+        while not socket.canReadLine() and time.monotonic() < deadline:
+            if not socket.waitForReadyRead(50):     # on Windows this can give up too soon
+                time.sleep(0.01)
         words = bytes(socket.readLine()).decode("utf-8", "replace").strip()
         socket.write(b"heard\n")
         socket.waitForBytesWritten(ANSWER_MS)
