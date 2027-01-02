@@ -237,6 +237,13 @@ def test_hearths_icon_is_where_it_says():
     assert app_icon_path().is_file()
 
 
+CALLER = """import sys
+from PySide6.QtCore import QCoreApplication
+from hearth.apps.printing.find_window import pass_on
+app = QCoreApplication([])
+sys.exit(0 if pass_on(*sys.argv[1:]) else 1)"""
+
+
 def test_a_second_copy_hands_over_to_the_first(app):
     from hearth.apps.printing.find_window import Doorbell, pass_on
 
@@ -245,9 +252,8 @@ def test_a_second_copy_hands_over_to_the_first(app):
     bell, heard = Doorbell(place=place), []
     bell.rung.connect(heard.append)
     for words in ("cable clip", ""):
-        caller = threading.Thread(target=pass_on, args=(words, place))     # really another program
-        caller.start()
-        assert wait_for(app, lambda: not caller.is_alive())
+        caller = subprocess.Popen([sys.executable, "-c", CALLER, words, place])
+        assert wait_for(app, lambda: caller.poll() is not None) and caller.returncode == 0
     assert wait_for(app, lambda: len(heard) == 2)
     assert heard == ["cable clip", ""]
     bell.server.close()
