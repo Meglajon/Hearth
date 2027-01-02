@@ -12,10 +12,10 @@ from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QLabel, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton,
+                               QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
+from ...core.choose import ChooseDialog
 from ...core.job import Job
 from ...core.layout import FlowLayout, flow_bar
 from ...core.paths import documents_dir
@@ -31,36 +31,6 @@ log = logging.getLogger("hearth.myapps")
 TITLE = "My apps"
 REFRESH_EVERY_S = 30 * 60           # coming back to this screen sooner doesn't look again
 CLOSING_WAIT_MS = 1500              # how long closing Hearth waits for a check
-
-
-class ChooseDialog(QDialog):
-    """Ticks to choose which of the apps found should go on the list."""
-
-    def __init__(self, found: List[AppLink], parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.setWindowTitle("Find my apps")
-        self.resize(560, 420)
-        column = QVBoxLayout(self)
-        column.addWidget(QLabel("Tick the ones to show in Hearth."))
-        self.list = QListWidget()
-        for link in found:
-            item = QListWidgetItem(f"{link.name}\n{link.target}")
-            item.setData(Qt.ItemDataRole.UserRole, link)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked)
-            self.list.addItem(item)
-        column.addWidget(self.list, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        buttons.addButton("Add these", QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        column.addWidget(buttons)
-
-    def chosen(self) -> List[AppLink]:
-        """The apps left ticked."""
-        items = [self.list.item(row) for row in range(self.list.count())]
-        return [item.data(Qt.ItemDataRole.UserRole) for item in items
-                if item.checkState() == Qt.CheckState.Checked]
 
 
 class MyAppsWidget(QWidget):
@@ -286,7 +256,8 @@ class MyAppsWidget(QWidget):
             QMessageBox.information(self, TITLE, "No new programs were found. Add, then A program lets you "
                                     "choose one.")
             return
-        dialog = ChooseDialog(new, self)
+        dialog = ChooseDialog("Find my apps", "Tick the ones to show in Hearth.",
+                              [(f"{link.name}\n{link.target}", link) for link in new], self)
         if dialog.exec():
             self._add(dialog.chosen())
 

@@ -35,6 +35,12 @@ def test_the_library_is_read_newest_first(tmp_path):
     assert parts.list_parts(tmp_path / "nowhere") == []
 
 
+def test_a_part_that_was_only_downloaded_says_so(tmp_path):
+    make_part(tmp_path, "bowl", "2026-01-01T10:00:00", [])
+    bowl, = parts.list_parts(tmp_path)
+    assert not bowl.is_prepared and parts.describe(bowl) == "Downloaded, not prepared yet"
+
+
 def test_the_command_says_which_part():
     assert parts.workbench_command("python3")[-1].endswith("server.py")
     assert parts.workbench_command("python3", "again=heart")[-1] == "again=heart"
@@ -90,8 +96,17 @@ def test_the_screen_shows_a_card_for_each_part(tmp_path, monkeypatch):
     widget.open_button.click()
     assert opened == ["again=hook", "part=hook", ""]
     make_part(tmp_path / "lib", "heart", "2026-02-01T10:00:00", [{"v": 1, "prints": []}])
-    widget.refresh()                    # reading it again finds the new one
+    make_part(tmp_path / "lib", "bowl", "2026-03-01T10:00:00", [])
+    widget.refresh()                    # reading it again finds the new ones
     widget.job.wait()
     app.processEvents()
-    assert [part.id for part in widget.shown] == ["heart", "hook"] and widget.flow.count() == 2
+    assert [part.id for part in widget.shown] == ["bowl", "heart", "hook"] and widget.flow.count() == 3
+    buttons = {button.text(): button for button in widget.cards.findChildren(QtWidgets.QPushButton)}
+    buttons["Get ready to print"].click()
+    assert opened[-1] == "part=bowl"
+    searched = []
+    monkeypatch.setattr(parts, "start_find_window", lambda exe, words="": searched.append(words))
+    widget.find_words.setText(" cable clip ")
+    widget.find_button.click()
+    assert searched == ["cable clip"]
     widget.stop()

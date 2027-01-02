@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QListW
 from . import APP_NAME, __version__
 from .core.icons import scaled_pixmap, tool_icon
 from .core.layout import fit_to_screen
-from .core.paths import data_dir
+from .core.paths import app_icon_path, data_dir
 from .core.settings import Settings
 from .core.subapp import SubApp, discover
 from .core import shortcuts, stallwatch, taskbar, wheelguard
@@ -202,12 +202,6 @@ def setup_logging() -> str:
 
     sys.excepthook = hook
     return str(path)
-
-
-def app_icon_path() -> Path:
-    """Hearth's icon file: the .ico (all sizes, for Windows) if it's there, else the .png."""
-    icon = Path(__file__).with_name("icon.ico")
-    return icon if icon.exists() else Path(__file__).with_name("icon.png")
 
 
 def create_app(argv: Optional[List[str]] = None) -> QApplication:
