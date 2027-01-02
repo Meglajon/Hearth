@@ -26,6 +26,8 @@ jobs:
       - if: always()
         run: python -m pytest tests/test_printing_finds.py -q -rs
       - if: always()
+        run: 1..25 | % { python -m pytest tests/test_printing_finds.py -q -k second_copy | Select-Object -Last 1 }
+      - if: always()
         name: The real window and the real sites
         env:
           QT_QPA_PLATFORM: windows
