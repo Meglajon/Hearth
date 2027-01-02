@@ -2,6 +2,7 @@
 
 One folder per part inside Library, so the files can be browsed or backed up in Windows:
 part.json (everything known about it), model.stl (the design), v1.gcode, v2.gcode ... (one per set of settings), picture.png.
+A design that has only been downloaded so far has no v1.gcode, and an empty list of versions.
 """
 
 import hashlib
@@ -62,7 +63,34 @@ class Library:
                 return x
         raise ValueError("That set of settings is not in the library.")
 
+    def _find(self, mark):
+        return next((p for p in self.parts() if p.get("mark") == mark), None)
+
     # ---- writing ----
+    def _new(self, name, mark, model):
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-") or "part"
+        pid, n = slug, 2
+        while (self.folder / pid).exists() or (self.folder / "Removed" / pid).exists():
+            pid, n = f"{slug}-{n}", n + 1
+        (self.folder / pid).mkdir(parents=True)
+        if model:
+            (self.folder / pid / "model.stl").write_bytes(model)
+        return {"id": pid, "name": name, "mark": mark, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "notes": "", "source": "", "model": bool(model), "versions": []}
+
+    def add_design(self, name, model, source="", picture=b""):
+        """Keep a design that hasn't been prepared yet: a part with no versions. One that's already
+        here is brought to the front instead of being added twice. Returns its id."""
+        with lock:
+            mark = hashlib.sha256(model).hexdigest()[:16]
+            part = self._find(mark) or self._new(str(name).strip()[:80] or "Part", mark, model)
+            if not part["source"] and re.match(r"https?://", source):
+                part["source"] = source[:500]
+            if picture and not (self.folder / part["id"] / "picture.png").exists():
+                (self.folder / part["id"] / "picture.png").write_bytes(picture)
+            self._write(part)
+            return part["id"]
+
     def _write(self, part):
         part["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         f = self.folder / part["id"] / "part.json"
@@ -77,17 +105,7 @@ class Library:
             name = str(meta.get("name") or "Part").strip()[:80] or "Part"
             gcode = Path(gcode_path).read_bytes()
             mark = hashlib.sha256(model or gcode).hexdigest()[:16]
-            part = next((p for p in self.parts() if p.get("mark") == mark), None)
-            if not part:
-                slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "part"
-                pid, n = slug, 2
-                while (self.folder / pid).exists() or (self.folder / "Removed" / pid).exists():
-                    pid, n = f"{slug}-{n}", n + 1
-                (self.folder / pid).mkdir(parents=True)
-                part = {"id": pid, "name": name, "mark": mark, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                        "notes": "", "source": "", "model": bool(model), "versions": []}
-                if model:
-                    (self.folder / pid / "model.stl").write_bytes(model)
+            part = self._find(mark) or self._new(name, mark, model)
             settings = {k: meta.get("settings", {}).get(k) for k in SETTINGS if k in meta.get("settings", {})}
             placement = {k: meta.get("placement", {}).get(k) for k in PLACEMENT if k in meta.get("placement", {})}
             same = next((x for x in part["versions"] if x["settings"] == settings and x["placement"] == placement), None)

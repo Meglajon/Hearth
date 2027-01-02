@@ -20,6 +20,8 @@ from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from html import unescape
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from ...core.text import safe_filename
+
 imaplib._MAXLINE = 20_000_000      # big mailboxes return very long UID lists
 
 HOST = "imap.gmail.com"
@@ -254,11 +256,6 @@ def attachments_from_raw(raw: bytes, inline_pictures_from: Optional[int] = None
         if data and not (is_inline_picture and len(data) < inline_pictures_from):
             out.append((safe_filename(filename or f"picture.{part.get_content_subtype()}"), data))
     return out
-
-
-def safe_filename(name: str) -> str:
-    name = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", name).strip(" .")
-    return name[:150] or "attachment"
 
 
 def unique_path(path: str) -> str:

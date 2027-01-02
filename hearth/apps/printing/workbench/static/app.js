@@ -317,6 +317,7 @@ $('#keepPart').addEventListener('click', guard('#keepMsg', async () => { await k
 const day = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const describe = (s) => [s.material, s.quality && setup.quality[s.quality]?.name + ' layers', s.pace && setup.pace[s.pace]?.name, s.strength && setup.strength[s.strength]?.name + ' strength', s.supports && s.supports !== 'none' && 'supports', s.brim && 'brim', s.nozzle_shift && `nozzle ${s.nozzle_shift > 0 ? '+' : ''}${s.nozzle_shift} °C`].filter(Boolean).join(', ') || 'Ready-made print file';
 async function printAgain(id, v) {
+  if (v === undefined) return openPart(id);   // only downloaded so far: there is no print file to use
   const r = await post('/api/library/load', { id, v });
   r.part = id; design = null; models.clear(); $('#viewEmpty').hidden = true; show('print'); await showResult(r);
 }
@@ -325,6 +326,7 @@ async function openPart(id, v) {
   if (!p) throw new Error('That part is no longer in the library.');
   if (!p.model) return printAgain(id, ver.v);
   show('print'); await openDesign(p.name, `/api/library/${id}/model`);
+  if (!ver) return;
   for (const k of ['material', 'quality', 'pace', 'strength', 'supports']) if (ver.settings[k]) choose(k, ver.settings[k]);
   $('#brim').checked = !!ver.settings.brim; $('#shift').value = ver.settings.nozzle_shift || 0;
   if (ver.placement.quat) design.quat.fromArray(ver.placement.quat);
@@ -340,11 +342,11 @@ async function drawLibrary() {
     const act = (fn) => guard('#libMsg', async () => { say('#libMsg', ''); await fn(); });
     const pic = el('img', { alt: '', loading: 'lazy' }); pic.onerror = () => { pic.style.visibility = 'hidden'; };
     api(`/api/library/${p.id}/picture`, { raw: true }).then((r) => r.blob()).then((b) => { pic.src = URL.createObjectURL(b); }).catch(() => pic.onerror());
-    const again = el('button', { className: 'primary', textContent: prints.length ? 'Print again' : 'Print' }), change = el('button', { textContent: 'Open and change', hidden: !p.model });
-    again.onclick = act(() => printAgain(p.id, last.v)); change.onclick = act(() => openPart(p.id, last.v));
-    const f = last.facts || {}, card = el('article', { className: 'panel part' }, pic, el('h2', { textContent: p.name }),
-      el('p', { className: 'hint', textContent: prints.length ? `Printed ${prints.length === 1 ? 'once' : prints.length + ' times'}, last on ${day(prints[0].when)}` : 'Not printed yet' }),
-      el('p', { className: 'hint', textContent: [describe(last.settings), f.time, f.grams && `${(+f.grams).toFixed(0)} g`].filter(Boolean).join(' · ') }), el('div', { className: 'btns' }, again, change));
+    const again = el('button', { className: 'primary', textContent: prints.length ? 'Print again' : last ? 'Print' : 'Get ready to print' }), change = el('button', { textContent: 'Open and change', hidden: !p.model || !last });
+    again.onclick = act(() => printAgain(p.id, last?.v)); change.onclick = act(() => openPart(p.id, last.v));
+    const f = last?.facts || {}, card = el('article', { className: 'panel part' }, pic, el('h2', { textContent: p.name }),
+      el('p', { className: 'hint', textContent: prints.length ? `Printed ${prints.length === 1 ? 'once' : prints.length + ' times'}, last on ${day(prints[0].when)}` : last ? 'Not printed yet' : 'Downloaded, not prepared yet' }),
+      el('p', { className: 'hint', textContent: [last ? describe(last.settings) : 'Choose the size and settings first', f.time, f.grams && `${(+f.grams).toFixed(0)} g`].filter(Boolean).join(' · ') }), el('div', { className: 'btns' }, again, change));
     const more = el('details', { open: opened === p.id }, el('summary', { textContent: 'History and notes' })); more.addEventListener('toggle', () => { if (more.open) opened = p.id; else if (opened === p.id) opened = null; });
     for (const x of [...p.versions].reverse()) {
       const mark = (r, label) => { const b = el('button', { textContent: label, className: x.result === r ? 'on' : '' }); b.onclick = act(async () => { await post('/api/library/update', { id: p.id, v: x.v, result: x.result === r ? '' : r }); drawLibrary(); }); return b; };
@@ -365,7 +367,7 @@ $('#libFolder').addEventListener('click', guard('#libMsg', () => post('/api/fold
 async function followLink() {
   const [what, id] = location.hash.slice(1).split('='); history.replaceState(null, '', '/');
   if (what === 'library') show('library');
-  else if (id && (what === 'part' || what === 'again')) { show('library'); await guard('#libMsg', async () => { const p = (await api('/api/library')).find((x) => x.id === id); if (!p) throw new Error('That part is no longer in the library.'); const v = (p.versions.filter((x) => x.prints.length).sort((a, b) => b.prints.at(-1).when.localeCompare(a.prints.at(-1).when))[0] || p.versions.at(-1)).v; await (what === 'part' ? openPart(id, v) : printAgain(id, v)); })(); }
+  else if (id && (what === 'part' || what === 'again')) { show('library'); await guard('#libMsg', async () => { const p = (await api('/api/library')).find((x) => x.id === id); if (!p) throw new Error('That part is no longer in the library.'); const v = (p.versions.filter((x) => x.prints.length).sort((a, b) => b.prints.at(-1).when.localeCompare(a.prints.at(-1).when))[0] || p.versions.at(-1))?.v; await (what === 'part' ? openPart(id, v) : printAgain(id, v)); })(); }
 }
 
 /* ---------- memory card ---------- */

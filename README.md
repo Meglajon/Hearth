@@ -480,6 +480,14 @@ so there is nothing else to install except the free
 * Two parts come with it: the Celtic heart, and a stand that lets you work a 2024 Mac mini's
   power button by pressing down on the Mac
   ([gijsmans' design](https://www.thingiverse.com/thing:6826809), CC BY-SA).
+* **Find designs** opens Thingiverse, Printables or MakerWorld in a window of its own, looking
+  for whatever you typed. Press the site's own Download button and the design goes straight into
+  the parts library, with its picture and a link back to its page. **Get ready to print** then
+  opens it in Workbench. If a download has several pieces, you tick the ones to keep. Ready-made
+  print files are turned away, because they were made for other people's printers.
+* The first time, Find designs fetches a web browser part (about 125 MB). Sign in to a site
+  there if it asks: Hearth keeps you signed in, and doesn't read or save the password. Google won't allow
+  its own sign-in button inside other programs, so use an email address and password.
 * The library is ordinary files in `Documents\Tronxy Workbench\Library`, so it can be
   backed up. Removing a part moves it to a `Removed` folder there.
 * Closing Hearth doesn't close Workbench. Closing Workbench's window does.

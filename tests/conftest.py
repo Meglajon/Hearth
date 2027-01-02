@@ -28,6 +28,22 @@ if os.name == "nt":
     _use_real_letters()
 
 
+def _allow_web_pages() -> None:
+    """As the real Hearth does: web pages can only be shown if this is set before the app exists."""
+    from PySide6.QtCore import QCoreApplication, Qt
+
+    if QCoreApplication.instance() is None:
+        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _web_pages_allowed():
+    try:
+        _allow_web_pages()
+    except ImportError:
+        pass                            # no Qt here: the tests that need it are skipped
+
+
 @pytest.fixture(scope="module")
 def app():
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")

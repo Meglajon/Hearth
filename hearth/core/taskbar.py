@@ -54,6 +54,12 @@ def is_windows() -> bool:
     return sys.platform.startswith("win")
 
 
+def let_another_window_forward() -> None:
+    """Allow another program to bring its window to the front, which Windows otherwise stops."""
+    if is_windows():
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)       # -1: whichever one asks
+
+
 def guid(text: str) -> _Guid:
     """A GUID structure from its usual '{xxxxxxxx-xxxx-...}' spelling."""
     hexes = text.strip("{}").split("-")

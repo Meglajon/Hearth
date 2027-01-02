@@ -60,3 +60,9 @@ def pictures_dir() -> Path:
 def documents_dir() -> Path:
     p = Path.home() / "Documents"
     return p if p.is_dir() else Path.home()
+
+
+def app_icon_path() -> Path:
+    """Hearth's icon file: the .ico (all sizes, for Windows) if it's there, else the .png."""
+    icon = Path(__file__).resolve().parents[1] / "icon.ico"
+    return icon if icon.exists() else icon.with_suffix(".png")
